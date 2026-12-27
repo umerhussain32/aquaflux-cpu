@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AquaFlux Ultra v10 — Real 3D Water Simulation</title>
+<title>AquaFlux Ultra v11 — Real 3D Water Simulation</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; height: 100dvh; }
@@ -71,7 +71,7 @@
 </head>
 <body>
 <header>
-  <h1>AquaFlux <span>Ultra v10</span></h1>
+  <h1>AquaFlux <span>Ultra v11</span></h1>
   <div class="sub">Real 3D shallow-water simulation — same core math as Fluid Flux. Ultra view uses your GPU for smooth water; CPU 3D and Map views need no GPU.</div>
   <div id="stats">loading water…</div>
 </header>
@@ -440,10 +440,11 @@ function buildScene(sim, preset) {
         const shore = 0.48 + Math.sin(v * 4.2) * 0.035;
         t = (u - shore) * 1.65 - 0.06 + (n - 0.5) * 0.07 + (n2 - 0.5) * 0.04;
         if (u > 0.86) t += (u - 0.86) * 2.2; // dry sand rises behind camera
-        const rdx = (u - 0.30) * aspect, rdy = v - 0.30;
-        const rock = Math.exp(-(rdx * rdx + rdy * rdy) * 62) * 1.22 + Math.exp(-(rdx * rdx + rdy * rdy) * 210) * 0.42;
+        const rdx = (u - 0.21) * aspect, rdy = v - 0.82;
+        let rock = Math.exp(-(rdx * rdx + rdy * rdy) * 40) * 1.55 + Math.exp(-(rdx * rdx + rdy * rdy) * 150) * 0.45;
+        rock = Math.min(rock, 0.98) + (n - 0.5) * 0.10 * Math.min(1, rock);
         t += rock;
-        const rdx2 = (u - 0.40) * aspect, rdy2 = v - 0.78;
+        const rdx2 = (u - 0.40) * aspect, rdy2 = v - 0.20;
         t += Math.exp(-(rdx2 * rdx2 + rdy2 * rdy2) * 900) * 0.55; // small rock
       } else if (preset === 'lake') {
         const dx = (u - 0.5) * aspect, dy = v - 0.52;
@@ -522,7 +523,7 @@ function sceneTick(sim, preset, t, dt, settings) {
     const amp = settings.waves * 0.42 * setWave;
     for (let y = 0; y < h; y++) {
       const v = y / (h - 1);
-      const wave = Math.sin(t * 1.75 - v * 3.1) * amp
+      const wave = Math.sin(t * 1.45 - v * 3.1) * amp
                  + Math.sin(t * 2.9 - v * 5.6 + 1.3) * amp * 0.38
                  + Math.sin(t * 5.1 - v * 9.0) * amp * 0.14;
       for (let x = 0; x < 3; x++) {
@@ -537,7 +538,8 @@ function sceneTick(sim, preset, t, dt, settings) {
     if (preset === 'beach') {
       // Swash: the set wave sends a thin sheet rushing up the wet sand,
       // then it slides back, like the reference video.
-      const swash = Math.pow(0.5 + 0.5 * Math.sin(t * 1.75 - 0.9), 3) * settings.waves;
+      const swashPhase = Math.sin(t * 1.45 - 0.9);
+      const swash = Math.pow(0.5 + 0.5 * swashPhase, 3) * settings.waves;
       if (swash > 0.03) {
         for (let y = 0; y < h; y++) {
           const row = y * w;
@@ -552,6 +554,35 @@ function sceneTick(sim, preset, t, dt, settings) {
           }
         }
       }
+      // Backwash: as the sheet slides back to sea it leaves bubble
+      // lace on the wet sand and drains the swash zone.
+      const backwash = Math.pow(0.5 - 0.5 * swashPhase, 2) * settings.waves;
+      if (backwash > 0.05) {
+        for (let y = 0; y < h; y++) {
+          const row = y * w;
+          for (let x = 0; x < w; x++) {
+            const i = row + x;
+            const tr = terrain[i];
+            if (tr > -0.05 && tr < 0.34 && depth[i] > 0.005) {
+              depth[i] *= 1 - dt * 1.6 * backwash;
+              foam[i] = Math.min(1, foam[i] + dt * 0.55 * backwash);
+            }
+          }
+        }
+      }
+      // Breaking: crests steepen and spill where water gets shallow.
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 2; x < w - 2; x++) {
+          const i = row + x;
+          const d = depth[i];
+          if (d < 0.14 || d > 0.62 || terrain[i] < -0.75) continue;
+          const slope = (terrain[i] + d) - (terrain[i + 1] + depth[i + 1]);
+          if (slope > 0.035) {
+            foam[i] = Math.min(1, foam[i] + dt * 3.2 * settings.waves * Math.min(1, slope * 9));
+          }
+        }
+      }
     }
     // Foam where waves wash the beach, plus breaker bands further out
     // where incoming waves steepen and spill before the shore.
@@ -562,7 +593,7 @@ function sceneTick(sim, preset, t, dt, settings) {
         const i = row + x;
         const d = depth[i];
         if (d > 0.02 && d < 0.48 && terrain[i] > -0.60) {
-          const band = 0.5 + 0.5 * Math.sin(t * 1.75 - x * 0.10 - y * 0.045);
+          const band = 0.5 + 0.5 * Math.sin(t * 1.45 - x * 0.10 - y * 0.045);
           const lace = 0.65 + 0.35 * Math.sin(x * 0.55 + y * 0.83 + t * 0.7);
           const target = foamStrength * (0.22 + 0.45 * band) * lace * (1 - d / 0.55);
           if (sim.foam[i] < target) sim.foam[i] = Math.min(1, target);
@@ -1575,6 +1606,11 @@ void main(){
     vec3 shallowCol = vec3(0.16, 0.72, 0.68);
     vec3 midCol = vec3(0.03, 0.42, 0.68);
     vec3 deepCol = vec3(0.012, 0.20, 0.46);
+    if(uBeach > 0.5){
+      shallowCol = vec3(0.28, 0.42, 0.46);
+      midCol = vec3(0.05, 0.26, 0.42);
+      deepCol = vec3(0.015, 0.15, 0.33);
+    }
     vec3 col = absorb < 0.5 ? mix(shallowCol, midCol, absorb * 2.0)
                             : mix(midCol, deepCol, (absorb - 0.5) * 2.0);
     float ndv = max(dot(n, viewDir), 0.0);
@@ -1603,9 +1639,22 @@ void main(){
     float crestFoam = smoothstep(0.94, 0.80, n.y)
                     * smoothstep(0.42, 0.78, foamN * 0.7 + foamFine * 0.45) * 0.55;
     float foam = clamp(foamMask + shoreFoam + crestFoam, 0.0, 1.0);
+    if(uBeach > 0.5) foam *= 0.72;
     vec3 foamCol = mix(vec3(0.86, 0.93, 0.99), vec3(0.99, 1.0, 1.0), foamLace);
     col = mix(col, foamCol, foam * 0.94);
     float alpha = clamp(mix(0.52, 0.965, absorb) + foam * 0.35, 0.0, 0.98);
+    if(uBeach > 0.5){
+      // Real swash sheet is nearly clear over wet sand; only its
+      // leading edge is white lace.
+      alpha = clamp(mix(0.16, 0.96, absorb) + foam * 0.45, 0.0, 0.98);
+      float waterline = smoothstep(0.10, 0.035, vDepth) * smoothstep(0.008, 0.03, vDepth);
+      float laceLine = waterline * smoothstep(0.35, 0.75, foamLace + foamFine * 0.5);
+      col = mix(col, vec3(0.97, 0.99, 1.0), laceLine * 0.85);
+      alpha = max(alpha, laceLine * 0.9);
+      // Sun shining through the breaking crest: green-blue glow.
+      float through = smoothstep(0.96, 0.80, n.y) * smoothstep(0.55, 0.18, vDepth);
+      col += vec3(0.05, 0.34, 0.30) * through * 0.65;
+    }
     alpha *= smoothstep(0.012, 0.075, vDepth);
     gl_FragColor = vec4(applyFog(col, dist), alpha);
     return;
@@ -1634,12 +1683,14 @@ void main(){
   }
   col *= 0.90 + fine * 0.20;
   if(uBeach > 0.5){
-    vec3 beachSand = mix(vec3(0.68, 0.64, 0.56), vec3(0.82, 0.78, 0.69), detail);
-    beachSand *= 0.90 + fine * 0.20;
-    float wetBand = smoothstep(0.42, 0.02, vTerr);
+    vec3 beachSand = mix(vec3(0.58, 0.56, 0.52), vec3(0.72, 0.69, 0.63), detail);
+    float grain = vnoise(vWorld.xz * 16.0);
+    float grain2 = hash21(floor(vWorld.xz * 22.0));
+    beachSand *= 0.82 + grain * 0.30 + grain2 * 0.14;
+    float wetBand = smoothstep(0.55, 0.02, vTerr);
     beachSand *= 1.0 - 0.34 * wetBand;
     beachSand = mix(beachSand, vec3(0.52, 0.55, 0.55), wetBand * 0.35);
-    col = mix(beachSand, vec3(0.30, 0.29, 0.28), smoothstep(0.10, 0.34, slope));
+    col = mix(beachSand, vec3(0.24, 0.23, 0.22), smoothstep(0.08, 0.30, slope));
     col = mix(col, vec3(0.42, 0.45, 0.44), smoothstep(-0.55, -0.15, vTerr) * (1.0 - smoothstep(0.10, 0.34, slope)) * 0.55);
   }
   if(vDepth < 0.04 && wetVal > 0.03 && vTerr < 0.35) col *= 1.0 - 0.36 * wetVal;
@@ -1686,7 +1737,7 @@ ${NOISE_GLSL}
 void main(){
   vec3 dir = normalize(vDir);
   float h = clamp(dir.y, -0.12, 1.0);
-  vec3 col = mix(vec3(0.90, 0.95, 1.0), vec3(0.30, 0.58, 0.90), pow(clamp(h, 0.0, 1.0), 0.62));
+  vec3 col = mix(vec3(0.86, 0.93, 1.0), vec3(0.16, 0.44, 0.84), pow(clamp(h, 0.0, 1.0), 0.55));
   col = mix(vec3(0.80, 0.88, 0.96), col, smoothstep(-0.10, 0.06, dir.y));
   float sunDot = max(dot(dir, uSunDir), 0.0);
   col += vec3(1.0, 0.94, 0.78) * (pow(sunDot, 720.0) * 1.8 + pow(sunDot, 90.0) * 0.38 + pow(sunDot, 7.0) * 0.10);
@@ -1976,7 +2027,7 @@ function buildBeachItemsGeometry() {
     items.push({ u, v, kind: k % 5, rot: hash2(k, 3, 93) * 6.28, s: 0.7 + hash2(k, 5, 94) * 0.9 });
   }
   // One hero shell near the camera, like the reference.
-  items.push({ u: 0.74, v: 0.52, kind: 0, rot: 0.6, s: 1.9 });
+  items.push({ u: 0.76, v: 0.58, kind: 0, rot: 0.6, s: 2.7 });
   items.push({ u: 0.68, v: 0.38, kind: 1, rot: 1.2, s: 1.6 });
   for (const it of items) {
     const gx = it.u * sim.w, gy = it.v * sim.h;
@@ -1986,7 +2037,7 @@ function buildBeachItemsGeometry() {
     const P = (lx, ly, lz) => [wx + (lx * ca - lz * sa) * s, y + ly * s, wz + (lx * sa + lz * ca) * s];
     if (it.kind === 0) {
       // Shell: pale fan with ridges.
-      const col = [0.94, 0.86, 0.72], col2 = [0.88, 0.74, 0.60];
+      const col = [0.96, 0.82, 0.62], col2 = [0.90, 0.70, 0.50];
       const seg = 9;
       for (let k = 0; k < seg; k++) {
         const a0 = -1.15 + k / seg * 2.3, a1 = -1.15 + (k + 1) / seg * 2.3;
@@ -2442,8 +2493,8 @@ document.getElementById('beachCam').addEventListener('click', () => {
   if (preset !== 'beach') reset('beach');
   if (viewMode !== 'ultra') setViewMode('ultra');
   camState.yaw = 1.42;
-  camState.pitch = 0.30;
-  camState.distFactor = 0.46;
+  camState.pitch = 0.21;
+  camState.distFactor = 0.50;
   hintEl.textContent = 'Beach Cam: camera on the sand, waves washing toward you. Drag to look around.';
 });
 document.getElementById('waves').addEventListener('input', e => { settings.waves = e.target.value / 100; });
