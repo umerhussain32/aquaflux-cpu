@@ -71,11 +71,16 @@
 <body>
 <header>
   <h1>AquaFlux <span>CPU</span></h1>
-  <div class="sub">Shallow-water simulation — the same core math as Fluid Flux, running on CPU only. No GPU needed.</div>
+  <div class="sub">3D shallow-water simulation — the same core math as Fluid Flux, running on CPU only. No GPU needed.</div>
   <div id="stats">loading water…</div>
 </header>
 
 <div id="toolbar">
+  <div class="group" id="viewmode">
+    <span class="glabel">View</span>
+    <button data-view="3d" class="active">3D View</button>
+    <button data-view="2d">Map 2D</button>
+  </div>
   <div class="group" id="presets">
     <span class="glabel">Scene</span>
     <button data-preset="island" class="active">Island Coast</button>
@@ -86,7 +91,8 @@
   </div>
   <div class="group" id="tools">
     <span class="glabel">Tool (drag on water)</span>
-    <button data-tool="splash" class="active">Splash</button>
+    <button data-tool="camera" class="active">Move Camera</button>
+    <button data-tool="splash">Splash</button>
     <button data-tool="boat">Boat</button>
     <button data-tool="raise">Raise Land</button>
     <button data-tool="dig">Dig Land</button>
@@ -120,9 +126,9 @@
       if (b) { b.style.display = 'block'; b.textContent = 'Something stopped the water: ' + (e.message || 'unknown error') + '. Please screenshot this and send it.'; }
     });
   </script>
-  <div id="hint">Drag on the water to splash. Pick the Boat tool and drag — the boat will follow and leave a wake.</div>
+  <div id="hint">Drag to move the camera. Pinch or scroll to zoom. Splash and Boat tools work in 3D too.</div>
 </main>
-<footer>2D shallow-water physics on CPU (pipe model, after Matthias Müller). Honest limit: this is not full 3D Unreal quality — a CPU cannot do that in real time. What you get is real wave, foam, wet-sand and flood behaviour at phone-friendly speed.</footer>
+<footer>3D water on CPU: shallow-water physics (pipe model, after Matthias Müller) plus a CPU 3D renderer — no GPU used. Honest limit: exact Unreal Fluid Flux quality needs a GPU; this is the closest real-time 3D a CPU can do, with real waves, foam, wet sand and floods.</footer>
 
 <script>
 'use strict';
@@ -578,8 +584,310 @@ function breakDam(sim) {
   sim.computeColors();
 }
 
+
+/* ---------------- 3D software renderer (CPU only, no GPU) ----------------
+   The simulation grid becomes a real 3D mesh: terrain + water surface,
+   projected with a perspective camera and painted far-to-near.
+   Sun light, fresnel sky reflection, specular glint, foam and fog
+   are computed per quad on the CPU. */
+
+const HEIGHT_SCALE = 10;
+const SUN_DIR = (() => {
+  const v = [-0.45, 0.78, -0.38];
+  const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  return [v[0] / l, v[1] / l, v[2] / l];
+})();
+
+function norm3(x, y, z) {
+  const l = Math.sqrt(x * x + y * y + z * z) || 1;
+  return [x / l, y / l, z / l];
+}
+function cross3(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+function makeCamera(yaw, pitch, dist, viewW, viewH) {
+  const target = [0, 2.5, 0];
+  const cp = Math.cos(pitch);
+  const pos = [
+    target[0] + dist * Math.sin(yaw) * cp,
+    target[1] + dist * Math.sin(pitch),
+    target[2] + dist * Math.cos(yaw) * cp
+  ];
+  const forward = norm3(target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]);
+  const right = norm3(...cross3(forward, [0, 1, 0]));
+  const up = cross3(right, forward);
+  return {
+    pos, target, forward, right, up, dist,
+    f: viewH * 1.02, cx: viewW / 2, cy: viewH * 0.54,
+    viewW, viewH
+  };
+}
+
+function projectPoint(cam, wx, wy, wz) {
+  const dx = wx - cam.pos[0], dy = wy - cam.pos[1], dz = wz - cam.pos[2];
+  const cz = dx * cam.forward[0] + dy * cam.forward[1] + dz * cam.forward[2];
+  if (cz < 1.5) return null;
+  const cxp = dx * cam.right[0] + dy * cam.right[1] + dz * cam.right[2];
+  const cyp = dx * cam.up[0] + dy * cam.up[1] + dz * cam.up[2];
+  return { x: cam.cx + cxp * cam.f / cz, y: cam.cy - cyp * cam.f / cz, z: cz };
+}
+
+function fogMix(r, g, b, cz, cam) {
+  const f = clamp((cz - cam.dist * 0.75) / (cam.dist * 1.7), 0, 0.55);
+  return [lerp(r, 196, f), lerp(g, 222, f), lerp(b, 240, f)];
+}
+
+/* Build the sorted quad list for one frame. DOM-free so it can be
+   tested and preview-rendered outside the browser. */
+function buildSceneQuads(sim, cam, opts) {
+  const step = (opts && opts.step) || 2;
+  const boat = opts && opts.boat;
+  const crates = (opts && opts.crates) || [];
+  const { w, h, terrain, depth, foam, wet, baseR, baseG, baseB } = sim;
+  const HS = HEIGHT_SCALE;
+
+  const xs = [];
+  for (let x = 0; x < w; x += step) xs.push(x);
+  if (xs[xs.length - 1] !== w - 1) xs.push(w - 1);
+  const ys = [];
+  for (let y = 0; y < h; y += step) ys.push(y);
+  if (ys[ys.length - 1] !== h - 1) ys.push(h - 1);
+  const mw = xs.length, mh = ys.length;
+
+  // Project every mesh vertex once (terrain + water surface).
+  const vT = new Array(mw * mh), vW = new Array(mw * mh);
+  const hT = new Float32Array(mw * mh), hS = new Float32Array(mw * mh);
+  for (let j = 0; j < mh; j++) {
+    for (let i = 0; i < mw; i++) {
+      const gx = xs[i], gy = ys[j];
+      const ci = gy * w + gx;
+      const wx = gx - w / 2, wz = gy - h / 2;
+      hT[j * mw + i] = terrain[ci];
+      hS[j * mw + i] = terrain[ci] + depth[ci];
+      vT[j * mw + i] = projectPoint(cam, wx, terrain[ci] * HS, wz);
+      vW[j * mw + i] = projectPoint(cam, wx, hS[j * mw + i] * HS, wz);
+    }
+  }
+
+  const viewDir = [-cam.forward[0], -cam.forward[1], -cam.forward[2]];
+  const quads = [];
+
+  for (let j = 0; j < mh - 1; j++) {
+    for (let i = 0; i < mw - 1; i++) {
+      const a = j * mw + i, b = a + 1, c = a + mw, d = c + 1;
+      const gx = xs[i], gy = ys[j];
+      const cellStep = Math.max(1, xs[i + 1] - xs[i]);
+
+      /* --- terrain quad --- */
+      const ta = vT[a], tb = vT[b], tc = vT[c], td = vT[d];
+      if (ta && tb && tc && td) {
+        const cz = (ta.z + tb.z + tc.z + td.z) / 4;
+        const minX = Math.min(ta.x, tb.x, tc.x, td.x), maxX = Math.max(ta.x, tb.x, tc.x, td.x);
+        const minY = Math.min(ta.y, tb.y, tc.y, td.y), maxY = Math.max(ta.y, tb.y, tc.y, td.y);
+        if (maxX > -40 && minX < cam.viewW + 40 && maxY > -40 && minY < cam.viewH + 40) {
+          const dhdx = ((hT[b] + hT[d]) - (hT[a] + hT[c])) / 2 * HS / cellStep;
+          const dhdz = ((hT[c] + hT[d]) - (hT[a] + hT[b])) / 2 * HS / cellStep;
+          const n = norm3(-dhdx, 1, -dhdz);
+          const diff = Math.max(0, n[0] * SUN_DIR[0] + n[1] * SUN_DIR[1] + n[2] * SUN_DIR[2]);
+          const light = 0.52 + 0.62 * diff;
+          const ci = clamp(gy + (step >> 1), 0, h - 1) * w + clamp(gx + (step >> 1), 0, w - 1);
+          let r = baseR[ci] * light, g = baseG[ci] * light, bl = baseB[ci] * light;
+          if (depth[ci] < 0.03 && wet[ci] > 0.03 && terrain[ci] < 0.35) {
+            const k = 1 - 0.38 * wet[ci];
+            r *= k; g *= k; bl *= k;
+          }
+          const fc = fogMix(r, g, bl, cz, cam);
+          quads.push({
+            pts: [ta.x, ta.y, tb.x, tb.y, td.x, td.y, tc.x, tc.y],
+            r: fc[0], g: fc[1], b: fc[2], a: 1, z: cz
+          });
+        }
+      }
+
+      /* --- water quad --- */
+      const ci = clamp(gy + (step >> 1), 0, h - 1) * w + clamp(gx + (step >> 1), 0, w - 1);
+      const avgDepth = (depth[ys[j] * w + xs[i]] + depth[ys[j] * w + xs[i + 1]] +
+                        depth[ys[j + 1] * w + xs[i]] + depth[ys[j + 1] * w + xs[i + 1]]) / 4;
+      if (avgDepth > 0.02) {
+        const wa = vW[a], wb = vW[b], wc = vW[c], wd = vW[d];
+        if (wa && wb && wc && wd) {
+          const cz = (wa.z + wb.z + wc.z + wd.z) / 4;
+          const minX = Math.min(wa.x, wb.x, wc.x, wd.x), maxX = Math.max(wa.x, wb.x, wc.x, wd.x);
+          const minY = Math.min(wa.y, wb.y, wc.y, wd.y), maxY = Math.max(wa.y, wb.y, wc.y, wd.y);
+          if (maxX > -40 && minX < cam.viewW + 40 && maxY > -40 && minY < cam.viewH + 40) {
+            const dhdx = ((hS[b] + hS[d]) - (hS[a] + hS[c])) / 2 * HS / cellStep;
+            const dhdz = ((hS[c] + hS[d]) - (hS[a] + hS[b])) / 2 * HS / cellStep;
+            const n = norm3(-dhdx, 1, -dhdz);
+            const mix = 1 - Math.exp(-avgDepth * 1.5);
+            let r, g, bl;
+            if (mix < 0.5) {
+              const k = mix * 2;
+              r = lerp(64, 18, k); g = lerp(202, 124, k); bl = lerp(192, 196, k);
+            } else {
+              const k = (mix - 0.5) * 2;
+              r = lerp(18, 7, k); g = lerp(124, 54, k); bl = lerp(196, 122, k);
+            }
+            // Fresnel: grazing angles reflect the sky.
+            const ndv = Math.max(0, n[0] * viewDir[0] + n[1] * viewDir[1] + n[2] * viewDir[2]);
+            const fres = Math.pow(1 - ndv, 3) * 0.75;
+            r = lerp(r, 168, fres); g = lerp(g, 212, fres); bl = lerp(bl, 242, fres);
+            // Sun glint.
+            const refl = [
+              2 * (n[0] * SUN_DIR[0] + n[1] * SUN_DIR[1] + n[2] * SUN_DIR[2]) * n[0] - SUN_DIR[0],
+              2 * (n[0] * SUN_DIR[0] + n[1] * SUN_DIR[1] + n[2] * SUN_DIR[2]) * n[1] - SUN_DIR[1],
+              2 * (n[0] * SUN_DIR[0] + n[1] * SUN_DIR[1] + n[2] * SUN_DIR[2]) * n[2] - SUN_DIR[2]
+            ];
+            const spec = Math.pow(Math.max(0, refl[0] * viewDir[0] + refl[1] * viewDir[1] + refl[2] * viewDir[2]), 34);
+            r += spec * 230; g += spec * 235; bl += spec * 240;
+            // Foam.
+            const f = clamp(foam[ci], 0, 1) * 0.9;
+            r = lerp(r, 250, f); g = lerp(g, 253, f); bl = lerp(bl, 255, f);
+            const fc = fogMix(r, g, bl, cz, cam);
+            quads.push({
+              pts: [wa.x, wa.y, wb.x, wb.y, wd.x, wd.y, wc.x, wc.y],
+              r: fc[0], g: fc[1], b: fc[2],
+              a: clamp(0.78 + avgDepth * 0.22, 0, 0.96), z: cz - 0.35
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Border skirt: earth sides so the scene is a solid block, not a floating sheet.
+  const skirtY = -16;
+  const edgeSeg = (gx1, gy1, gx2, gy2) => {
+    const t1 = terrain[gy1 * w + gx1] * HS, t2 = terrain[gy2 * w + gx2] * HS;
+    pushPoly(quads, cam, [
+      [gx1 - w / 2, t1, gy1 - h / 2], [gx2 - w / 2, t2, gy2 - h / 2],
+      [gx2 - w / 2, skirtY, gy2 - h / 2], [gx1 - w / 2, skirtY, gy1 - h / 2]
+    ], 96, 78, 58);
+  };
+  for (let i = 0; i < mw - 1; i++) {
+    edgeSeg(xs[i], 0, xs[i + 1], 0);
+    edgeSeg(xs[i + 1], h - 1, xs[i], h - 1);
+  }
+  for (let j = 0; j < mh - 1; j++) {
+    edgeSeg(w - 1, ys[j], w - 1, ys[j + 1]);
+    edgeSeg(0, ys[j + 1], 0, ys[j]);
+  }
+
+  // Pine trees (billboard triangles facing the camera).
+  const trees = (opts && opts.trees) || [];
+  if (trees.length) {
+    let rx = cam.right[0], rz = cam.right[2];
+    const rl = Math.sqrt(rx * rx + rz * rz) || 1;
+    rx /= rl; rz /= rl;
+    for (const tr of trees) {
+      const wx = tr.x - w / 2, wz = tr.y - h / 2;
+      const gy = terrain[clamp(tr.y | 0, 0, h - 1) * w + clamp(tr.x | 0, 0, w - 1)] * HS;
+      if (depth[clamp(tr.y | 0, 0, h - 1) * w + clamp(tr.x | 0, 0, w - 1)] > 0.05) continue;
+      const tw = 1.15 * tr.s, th = 3.6 * tr.s;
+      pushPoly(quads, cam, [
+        [wx - rx * tw, gy, wz - rz * tw],
+        [wx + rx * tw, gy, wz + rz * tw],
+        [wx, gy + th, wz]
+      ], 34, 96, 44);
+      pushPoly(quads, cam, [
+        [wx - rx * tw * 0.62, gy + th * 0.42, wz - rz * tw * 0.62],
+        [wx + rx * tw * 0.62, gy + th * 0.42, wz + rz * tw * 0.62],
+        [wx, gy + th * 1.18, wz]
+      ], 44, 118, 54);
+    }
+  }
+
+  if (boat) addBoatQuads(sim, cam, boat, quads);
+  for (const crate of crates) addCrateQuads(sim, cam, crate, quads);
+
+  quads.sort((p, q) => q.z - p.z);
+  return quads;
+}
+
+function pushPoly(quads, cam, worldPts, r, g, b, a) {
+  const pts = [];
+  let zSum = 0;
+  for (const p of worldPts) {
+    const s = projectPoint(cam, p[0], p[1], p[2]);
+    if (!s) return;
+    pts.push(s.x, s.y);
+    zSum += s.z;
+  }
+  const cz = zSum / worldPts.length;
+  const fc = fogMix(r, g, b, cz, cam);
+  quads.push({ pts, r: fc[0], g: fc[1], b: fc[2], a: a === undefined ? 1 : a, z: cz });
+}
+
+function addBoatQuads(sim, cam, boat, quads) {
+  const bx = boat.x - sim.w / 2, bz = boat.y - sim.h / 2;
+  const surfY = sim.surfaceAt(boat.x, boat.y) * HEIGHT_SCALE;
+  const bob = Math.sin((boat.bobT || 0) * 2.8) * 0.22;
+  const baseY = surfY - 0.25 + bob;
+  const ca = Math.cos(boat.angle), sa = Math.sin(boat.angle);
+  // local: lf = forward, ls = side, ly = up
+  const P = (lf, ls, ly) => [
+    bx + lf * ca - ls * sa,
+    baseY + ly,
+    bz + lf * sa + ls * ca
+  ];
+  const L = 5.3, W = 2.05, H = 1.3;
+  // Hull sides (red) and deck (white), bow pointed.
+  pushPoly(quads, cam, [P(L, 0, H), P(0.6, -W, H), P(-L * 0.85, -W * 0.85, H), P(-L * 0.85, -W * 0.7, 0), P(0.6, -W * 0.8, 0), P(L * 0.8, 0, 0.15)], 196, 58, 44);
+  pushPoly(quads, cam, [P(L, 0, H), P(L * 0.8, 0, 0.15), P(0.6, W * 0.8, 0), P(-L * 0.85, W * 0.7, 0), P(-L * 0.85, W * 0.85, H), P(0.6, W, H)], 214, 68, 50);
+  pushPoly(quads, cam, [P(-L * 0.85, -W * 0.7, 0), P(-L * 0.85, W * 0.7, 0), P(-L * 0.85, W * 0.85, H), P(-L * 0.85, -W * 0.85, H)], 170, 48, 38);
+  pushPoly(quads, cam, [P(L, 0, H), P(0.6, W, H), P(-L * 0.85, W * 0.85, H), P(-L * 0.85, -W * 0.85, H), P(0.6, -W, H)], 244, 247, 249);
+  // Cabin box.
+  const c0 = -1.9, c1 = 1.15, cw = 1.25, ch = H + 1.55;
+  pushPoly(quads, cam, [P(c1, -cw, H), P(c1, cw, H), P(c1, cw, ch), P(c1, -cw, ch)], 43, 110, 168);
+  pushPoly(quads, cam, [P(c0, cw, H), P(c0, -cw, H), P(c0, -cw, ch), P(c0, cw, ch)], 36, 94, 146);
+  pushPoly(quads, cam, [P(c1, cw, H), P(c0, cw, H), P(c0, cw, ch), P(c1, cw, ch)], 52, 126, 188);
+  pushPoly(quads, cam, [P(c0, -cw, H), P(c1, -cw, H), P(c1, -cw, ch), P(c0, -cw, ch)], 38, 100, 156);
+  pushPoly(quads, cam, [P(c1, -cw, ch), P(c1, cw, ch), P(c0, cw, ch), P(c0, -cw, ch)], 235, 242, 247);
+  // Mast.
+  pushPoly(quads, cam, [P(1.7, -0.09, H), P(1.7, 0.09, H), P(1.7, 0.09, H + 3.4), P(1.7, -0.09, H + 3.4)], 90, 70, 50);
+}
+
+function addCrateQuads(sim, cam, crate, quads) {
+  const bx = crate.x - sim.w / 2, bz = crate.y - sim.h / 2;
+  const surfY = sim.surfaceAt(crate.x, crate.y) * HEIGHT_SCALE;
+  const s = 1.35, hh = 1.15;
+  const ca = Math.cos(crate.angle), sa = Math.sin(crate.angle);
+  const P = (lf, ls, ly) => [bx + lf * ca - ls * sa, surfY - 0.3 + ly, bz + lf * sa + ls * ca];
+  pushPoly(quads, cam, [P(s, -s, 0), P(s, s, 0), P(s, s, hh), P(s, -s, hh)], 150, 104, 56);
+  pushPoly(quads, cam, [P(-s, s, 0), P(-s, -s, 0), P(-s, -s, hh), P(-s, s, hh)], 128, 86, 44);
+  pushPoly(quads, cam, [P(s, s, 0), P(-s, s, 0), P(-s, s, hh), P(s, s, hh)], 162, 114, 62);
+  pushPoly(quads, cam, [P(-s, -s, 0), P(s, -s, 0), P(s, -s, hh), P(-s, -s, hh)], 138, 94, 48);
+  pushPoly(quads, cam, [P(s, -s, hh), P(s, s, hh), P(-s, s, hh), P(-s, -s, hh)], 178, 128, 72);
+}
+
+/* Screen point -> grid point, by marching a ray into the heightfield. */
+function pickGround(sim, cam, sx, sy) {
+  const dir = norm3(
+    cam.forward[0] + cam.right[0] * (sx - cam.cx) / cam.f + cam.up[0] * (cam.cy - sy) / cam.f,
+    cam.forward[1] + cam.right[1] * (sx - cam.cx) / cam.f + cam.up[1] * (cam.cy - sy) / cam.f,
+    cam.forward[2] + cam.right[2] * (sx - cam.cx) / cam.f + cam.up[2] * (cam.cy - sy) / cam.f
+  );
+  const maxT = cam.dist * 3.2;
+  const steps = 260;
+  for (let k = 1; k <= steps; k++) {
+    const t = maxT * k / steps;
+    const px = cam.pos[0] + dir[0] * t;
+    const py = cam.pos[1] + dir[1] * t;
+    const pz = cam.pos[2] + dir[2] * t;
+    const gx = px + sim.w / 2, gy = pz + sim.h / 2;
+    if (gx < 0 || gx >= sim.w || gy < 0 || gy >= sim.h) {
+      if (py < -4) return null;
+      continue;
+    }
+    const surfY = sim.surfaceAt(gx, gy) * HEIGHT_SCALE;
+    if (py <= surfY) return { x: gx, y: gy };
+  }
+  return null;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { ShallowWater, buildScene, sceneTick, breakDam };
+  module.exports = { ShallowWater, buildScene, sceneTick, breakDam,
+                     makeCamera, buildSceneQuads, pickGround, projectPoint, HEIGHT_SCALE };
 }
 </script>
 
@@ -595,7 +903,8 @@ const offCtx = off.getContext('2d');
 let imgData = null;
 
 const SIZES = { phone: [128, 96], normal: [192, 144], high: [256, 192] };
-let sim = null, preset = 'island', tool = 'splash';
+let sim = null, preset = 'island', tool = 'camera';
+let trees = [];
 let paused = false, simTime = 0, colorsDirty = false, lastColorFix = 0;
 let boat = null, crates = [], spray = [];
 let fpsEMA = 60, lastStats = 0, lowFpsSince = 0;
@@ -631,13 +940,33 @@ function reset(newPreset) {
   imgData = offCtx.createImageData(w, h);
   simTime = 0; spray = []; colorsDirty = false;
 
-  const bp = findWater(0.45, preset === 'island' ? 0.18 : undefined);
+  let bp = null;
+  for (let r = 0; r < Math.max(w, h) && !bp; r += 3) {
+    for (let a = 0; a < 16 && !bp; a++) {
+      const x = w * 0.34 + Math.cos(a / 16 * 6.283) * r;
+      const y = h * 0.56 + Math.sin(a / 16 * 6.283) * r;
+      if (x > 4 && x < w - 4 && y > 4 && y < h - 4 && sim.depthAt(x, y) > 0.45) bp = { x, y };
+    }
+  }
+  if (!bp) bp = findWater(0.45, preset === 'island' ? 0.18 : undefined);
   boat = { x: bp.x, y: bp.y, angle: 0.4, speed: 0, tx: bp.x, ty: bp.y, hasTarget: false };
   crates = [];
   for (let k = 0; k < 7; k++) {
     const p = findWater(0.35);
     crates.push({ x: p.x, y: p.y, angle: Math.random() * 6.28, spin: (Math.random() - 0.5) * 0.7 });
   }
+  trees = [];
+  for (let y = 3; y < h - 3 && trees.length < 240; y += 3) {
+    for (let x = 3; x < w - 3 && trees.length < 240; x += 3) {
+      const i = y * w + x;
+      const t = sim.terrain[i];
+      if (t > 0.14 && t < 1.55 && sim.depth[i] < 0.02 && !sim.town[i] && !sim.building[i] &&
+          hash2(x, y, 77) > 0.84) {
+        trees.push({ x: x + hash2(x, y, 78) * 2 - 1, y: y + hash2(x, y, 79) * 2 - 1, s: 0.8 + hash2(x, y, 80) * 0.75 });
+      }
+    }
+  }
+  meshStep = document.getElementById('quality').value === 'high' ? 3 : 2;
   document.getElementById('damBtn').style.display = preset === 'flood' ? '' : 'none';
   hintEl.textContent = HINTS[preset];
   if (preset === 'lake' && settings.rain < 0.1) {
@@ -655,7 +984,7 @@ function resize() {
 window.addEventListener('resize', resize);
 
 /* ---------- Rendering: depth colour, caustics, sun glint, foam ---------- */
-function render() {
+function render2D() {
   const { w, h, terrain, depth, foam, wet, baseR, baseG, baseB } = sim;
   const px = imgData.data;
   const t = simTime;
@@ -876,10 +1205,159 @@ function updateObjects(dt) {
   }
 }
 
+
+/* ---------- 3D view (CPU software renderer) ---------- */
+let viewMode = '3d';
+const camState = { yaw: 0.65, pitch: 0.52, distFactor: 1 };
+let lastCam = null, lastQuadCount = 0, meshStep = 2, lastStepChange = 0;
+const colorCache = new Map();
+const clouds = [];
+for (let k = 0; k < 8; k++) {
+  clouds.push({
+    x: (Math.random() - 0.5) * 700, z: (Math.random() - 0.5) * 700,
+    y: 95 + Math.random() * 45, s: 26 + Math.random() * 34, speed: 1.2 + Math.random() * 1.6
+  });
+}
+
+function fillStyleFor(q) {
+  const key = ((q.r >> 3) << 15) | ((q.g >> 3) << 10) | ((q.b >> 3) << 5) | Math.round(q.a * 15);
+  let v = colorCache.get(key);
+  if (!v) {
+    v = 'rgba(' + (q.r | 0) + ',' + (q.g | 0) + ',' + (q.b | 0) + ',' + q.a.toFixed(3) + ')';
+    if (colorCache.size > 4000) colorCache.clear();
+    colorCache.set(key, v);
+  }
+  return v;
+}
+
+function currentCamera() {
+  const aspect = canvas.width / Math.max(1, canvas.height);
+  let dist = sim.w * 0.84 * camState.distFactor;
+  if (aspect < 1) dist /= Math.pow(aspect, 0.55); // fit width on portrait phones
+  return makeCamera(camState.yaw, camState.pitch, dist, canvas.width, canvas.height);
+}
+
+function render3D() {
+  const W = canvas.width, H = canvas.height;
+  const cam = currentCamera();
+  lastCam = cam;
+
+  // Sky.
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#5ea9e6');
+  sky.addColorStop(0.45, '#a8d4f2');
+  sky.addColorStop(0.62, '#e3f2fc');
+  sky.addColorStop(1, '#dcefff');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Sun.
+  const sunP = projectPoint(cam,
+    cam.pos[0] + SUN_DIR[0] * 900, cam.pos[1] + SUN_DIR[1] * 900, cam.pos[2] + SUN_DIR[2] * 900);
+  if (sunP) {
+    const sr = Math.min(W, H) * 0.16;
+    const glow = ctx.createRadialGradient(sunP.x, sunP.y, 0, sunP.x, sunP.y, sr);
+    glow.addColorStop(0, 'rgba(255,250,215,0.95)');
+    glow.addColorStop(0.25, 'rgba(255,244,190,0.55)');
+    glow.addColorStop(1, 'rgba(255,244,190,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(sunP.x - sr, sunP.y - sr, sr * 2, sr * 2);
+  }
+
+  // Clouds.
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  for (const c of clouds) {
+    const cx = ((c.x + simTime * c.speed + 420) % 840) - 420;
+    const p = projectPoint(cam, cx, c.y, c.z);
+    if (!p || p.x < -200 || p.x > W + 200) continue;
+    const s = c.s * cam.f / p.z;
+    if (s < 4) continue;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, s, s * 0.34, 0, 0, 6.283);
+    ctx.ellipse(p.x - s * 0.55, p.y + s * 0.10, s * 0.62, s * 0.26, 0, 0, 6.283);
+    ctx.ellipse(p.x + s * 0.55, p.y + s * 0.08, s * 0.66, s * 0.28, 0, 0, 6.283);
+    ctx.fill();
+  }
+
+  // Distant sea / ground plane to the horizon.
+  const seaScene = preset === 'island' || preset === 'lake';
+  const planeY = seaScene ? -0.5 : -7;
+  const R = sim.w * 3.2;
+  const corners = [[-R, planeY, -R], [R, planeY, -R], [R, planeY, R], [-R, planeY, R]]
+    .map(p => projectPoint(cam, p[0], p[1], p[2]));
+  ctx.fillStyle = seaScene ? '#14679e' : '#5d7f57';
+  if (corners.every(Boolean)) {
+    ctx.beginPath();
+    ctx.moveTo(corners[0].x, corners[0].y);
+    for (let k = 1; k < 4; k++) ctx.lineTo(corners[k].x, corners[k].y);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillRect(0, H * 0.58, W, H * 0.42);
+  }
+
+  // The 3D mesh: terrain, water, trees, boat, crates.
+  if (boat) boat.bobT = simTime;
+  const quads = buildSceneQuads(sim, cam, { step: meshStep, boat, crates, trees });
+  lastQuadCount = quads.length;
+  for (const q of quads) {
+    ctx.fillStyle = fillStyleFor(q);
+    ctx.beginPath();
+    ctx.moveTo(q.pts[0], q.pts[1]);
+    for (let k = 2; k < q.pts.length; k += 2) ctx.lineTo(q.pts[k], q.pts[k + 1]);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Spray + rain in 3D.
+  for (const p of spray) {
+    const wx = p.x - sim.w / 2, wz = p.y - sim.h / 2;
+    const wy = sim.surfaceAt(p.x, p.y) * HEIGHT_SCALE + p.z * 0.85;
+    const s = projectPoint(cam, wx, wy, wz);
+    if (!s) continue;
+    const size = Math.max(1, cam.f / s.z * (p.rain ? 0.16 : p.size * 0.55));
+    if (p.rain) {
+      ctx.strokeStyle = 'rgba(190,225,255,0.55)';
+      ctx.lineWidth = Math.max(1, size * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x - size, s.y + size * 4);
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha = clamp(p.life, 0, 1) * 0.92;
+      ctx.fillStyle = '#f2faff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, size, 0, 6.283);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // Auto mesh detail: keep the phone smooth.
+  const now = performance.now();
+  if (now - lastStepChange > 2200) {
+    const base = document.getElementById('quality').value === 'high' ? 3 : 2;
+    if (fpsEMA < 23 && meshStep < 4) { meshStep++; lastStepChange = now; }
+    else if (fpsEMA > 52 && meshStep > base) { meshStep--; lastStepChange = now; }
+  }
+}
+
+function render() {
+  if (viewMode === '3d') render3D();
+  else render2D();
+}
+
 /* ---------- Pointer tools ---------- */
 let dragging = false, lastApply = 0;
+const activePointers = new Map();
+let pinchDist = 0, lastPointer = null;
 function pointerGrid(e) {
   const r = canvas.getBoundingClientRect();
+  if (viewMode === '3d' && lastCam) {
+    const sx = (e.clientX - r.left) / r.width * canvas.width;
+    const sy = (e.clientY - r.top) / r.height * canvas.height;
+    return pickGround(sim, lastCam, sx, sy);
+  }
   return {
     x: (e.clientX - r.left) / r.width * sim.w,
     y: (e.clientY - r.top) / r.height * sim.h
@@ -904,11 +1382,50 @@ function applyTool(p, first) {
 canvas.addEventListener('pointerdown', e => {
   dragging = true;
   canvas.setPointerCapture(e.pointerId);
-  applyTool(pointerGrid(e), true);
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  lastPointer = { x: e.clientX, y: e.clientY };
+  if (activePointers.size === 2) {
+    const p = [...activePointers.values()];
+    pinchDist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+  } else if (tool !== 'camera') {
+    const g = pointerGrid(e);
+    if (g) applyTool(g, true);
+  }
 });
-canvas.addEventListener('pointermove', e => { if (dragging) applyTool(pointerGrid(e), false); });
-canvas.addEventListener('pointerup', () => { dragging = false; });
-canvas.addEventListener('pointercancel', () => { dragging = false; });
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  if (activePointers.has(e.pointerId)) activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (activePointers.size === 2) {
+    const p = [...activePointers.values()];
+    const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+    if (pinchDist > 0 && d > 0) {
+      camState.distFactor = clamp(camState.distFactor * pinchDist / d, 0.42, 1.9);
+    }
+    pinchDist = d;
+    return;
+  }
+  if (tool === 'camera' && viewMode === '3d' && lastPointer) {
+    camState.yaw -= (e.clientX - lastPointer.x) * 0.0052;
+    camState.pitch = clamp(camState.pitch + (e.clientY - lastPointer.y) * 0.0042, 0.14, 1.32);
+  } else if (tool !== 'camera') {
+    const g = pointerGrid(e);
+    if (g) applyTool(g, false);
+  }
+  lastPointer = { x: e.clientX, y: e.clientY };
+});
+function endPointer(e) {
+  activePointers.delete(e.pointerId);
+  if (activePointers.size === 0) { dragging = false; lastPointer = null; }
+  pinchDist = 0;
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (viewMode === '3d') {
+    camState.distFactor = clamp(camState.distFactor * Math.exp(e.deltaY * 0.0011), 0.42, 1.9);
+  }
+}, { passive: false });
 
 /* ---------- Controls ---------- */
 document.querySelectorAll('#presets button').forEach(btn => {
@@ -923,10 +1440,23 @@ document.querySelectorAll('#tools button').forEach(btn => {
     document.querySelectorAll('#tools button').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     tool = btn.dataset.tool;
-    if (tool === 'boat') hintEl.textContent = 'Drag on the water — the boat follows and leaves a wake. WASD / arrow keys also steer.';
+    if (tool === 'camera') hintEl.textContent = viewMode === '3d'
+      ? 'Drag to move the camera around the 3D scene. Pinch or scroll to zoom.'
+      : 'Camera works in 3D View. In Map 2D, pick Splash or Boat.';
+    else if (tool === 'boat') hintEl.textContent = 'Tap or drag on the water — the boat follows and leaves a wake. WASD / arrow keys also steer.';
     else if (tool === 'raise') hintEl.textContent = 'Drag to raise land. Build an island and watch waves break on it.';
     else if (tool === 'dig') hintEl.textContent = 'Drag to dig land down. Dig a channel and water will flow into it.';
     else hintEl.textContent = HINTS[preset];
+  });
+});
+document.querySelectorAll('#viewmode button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#viewmode button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    viewMode = btn.dataset.view;
+    hintEl.textContent = viewMode === '3d'
+      ? '3D view. Drag with Move Camera to orbit. Pinch or scroll to zoom.'
+      : 'Map 2D view. Splash, Boat, Raise and Dig work here too.';
   });
 });
 document.getElementById('waves').addEventListener('input', e => { settings.waves = e.target.value / 100; });
@@ -992,8 +1522,9 @@ function frame(now) {
 
   if (now - lastStats > 500) {
     lastStats = now;
-    statsEl.textContent = Math.round(fpsEMA) + ' FPS · ' + sim.w + '×' + sim.h +
-      ' water cells · CPU only, no GPU';
+    statsEl.textContent = Math.round(fpsEMA) + ' FPS · ' +
+      (viewMode === '3d' ? '3D · ' + lastQuadCount.toLocaleString() + ' faces · ' : 'Map 2D · ') +
+      sim.w + '×' + sim.h + ' water cells · CPU only, no GPU';
     if (fpsEMA < 22 && document.getElementById('quality').value !== 'phone') {
       if (!lowFpsSince) lowFpsSince = now;
       else if (now - lowFpsSince > 3500) {

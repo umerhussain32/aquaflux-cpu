@@ -1,6 +1,7 @@
 # AquaFlux CPU — Water Simulation (No GPU)
 
-A shallow-water simulation that runs fully on CPU. No GPU, no install,
+A 3D shallow-water simulation that runs fully on CPU.
+Live: https://umerhussain32.github.io/aquaflux-cpu/ No GPU, no install,
 no internet needed. One file: `index.html`. Open it in any browser
 (Chrome on phone or PC).
 
@@ -11,10 +12,13 @@ Matthias Müller's "Real-time Simulation of Large Bodies of Water
 with Small Scale Details" — written with typed arrays so a CPU
 can run it in real time.
 
-Honest limit: this is 2D top-down water, not full 3D Unreal quality.
-A CPU cannot do that in real time. What is real here: waves,
-shoreline foam, wet sand, river flow, waterfall, rain, boat wake,
-floating crates, and flood spreading.
+The 3D view is a CPU software renderer: terrain + water mesh,
+sun glint, fresnel sky reflection, foam, fog, trees, 3D boat.
+Drag to orbit, pinch/scroll to zoom. A Map 2D view is also included.
+
+Honest limit: exact Unreal Fluid Flux quality needs a GPU.
+What is real here: waves, shoreline foam, wet sand, river flow,
+waterfall, rain, boat wake, floating crates, and flood spreading.
 
 ## Scenes
 - Island Coast — waves roll in and break on the beach
@@ -24,7 +28,8 @@ floating crates, and flood spreading.
 - Flood Valley — press "Break the Dam" and watch the town flood
 
 ## Tools
-- Splash — drag on water
+- Move Camera — drag to orbit the 3D scene, pinch/scroll to zoom
+- Splash — tap/drag on water
 - Boat — drag, the boat follows and leaves a wake (WASD / arrows too)
 - Raise Land / Dig Land — reshape terrain, water reacts live
 - Sliders: Waves, Rain, Flow
