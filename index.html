@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AquaFlux CPU — Water Simulation (No GPU)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; height: 100dvh; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #06121f; color: #e8f4ff;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    padding: 10px 14px 6px;
+  }
+  header h1 { font-size: 20px; letter-spacing: .3px; }
+  header h1 span { color: #38d6f5; }
+  header .sub { font-size: 12.5px; color: #9fc3dd; }
+  #stats { margin-left: auto; font-size: 12.5px; color: #7fe3a8; font-variant-numeric: tabular-nums; }
+  #toolbar {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 6px 14px 10px;
+  }
+  .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .group + .group { border-left: 1px solid #1d3a52; padding-left: 10px; margin-left: 4px; }
+  .glabel { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: #7fa6c4; width: 100%; }
+  button, select {
+    background: #0e2a42; color: #dff2ff; border: 1px solid #24506f;
+    border-radius: 999px; padding: 8px 14px; font-size: 13.5px; cursor: pointer;
+    min-height: 38px;
+  }
+  button:hover, select:hover { background: #143a5c; }
+  button.active { background: #0e7ea8; border-color: #38d6f5; color: #fff; font-weight: 600; }
+  button.warn { border-color: #8a5a1d; }
+  .slider { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #b9d9ee; }
+  .slider input[type=range] { width: 90px; accent-color: #38d6f5; }
+  main { flex: 1; position: relative; min-height: 42dvh; }
+  #view {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: block; touch-action: none; cursor: crosshair;
+    background: #0a2e4a;
+  }
+  #hint {
+    position: absolute; left: 12px; bottom: 10px; pointer-events: none;
+    background: rgba(4,18,30,.72); border: 1px solid rgba(56,214,245,.35);
+    padding: 7px 12px; border-radius: 10px; font-size: 12.5px; color: #cfeaff;
+    max-width: min(92vw, 520px);
+  }
+  footer { padding: 6px 14px 10px; font-size: 12px; color: #7fa6c4; }
+  @media (max-width: 760px) {
+    header { padding: 8px 10px 2px; }
+    header h1 { font-size: 17px; }
+    header .sub { display: none; }
+    footer { display: none; }
+    #toolbar {
+      flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+      padding: 6px 10px 8px; -webkit-overflow-scrolling: touch;
+    }
+    .group { flex-wrap: nowrap; flex: 0 0 auto; }
+    .glabel { display: none; }
+    button, select { padding: 8px 11px; font-size: 13px; white-space: nowrap; }
+    .slider { white-space: nowrap; }
+    .slider input[type=range] { width: 64px; }
+    #stats { font-size: 11.5px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>AquaFlux <span>CPU</span></h1>
+  <div class="sub">Shallow-water simulation — the same core math as Fluid Flux, running on CPU only. No GPU needed.</div>
+  <div id="stats">loading water…</div>
+</header>
+
+<div id="toolbar">
+  <div class="group" id="presets">
+    <span class="glabel">Scene</span>
+    <button data-preset="island" class="active">Island Coast</button>
+    <button data-preset="river">River</button>
+    <button data-preset="waterfall">Waterfall</button>
+    <button data-preset="lake">Rain Lake</button>
+    <button data-preset="flood">Flood Valley</button>
+  </div>
+  <div class="group" id="tools">
+    <span class="glabel">Tool (drag on water)</span>
+    <button data-tool="splash" class="active">Splash</button>
+    <button data-tool="boat">Boat</button>
+    <button data-tool="raise">Raise Land</button>
+    <button data-tool="dig">Dig Land</button>
+  </div>
+  <div class="group">
+    <span class="glabel">Water</span>
+    <label class="slider">Waves <input id="waves" type="range" min="0" max="100" value="55"></label>
+    <label class="slider">Rain <input id="rain" type="range" min="0" max="100" value="0"></label>
+    <label class="slider">Flow <input id="flow" type="range" min="0" max="100" value="70"></label>
+  </div>
+  <div class="group">
+    <span class="glabel">Run</span>
+    <select id="quality" title="Simulation size">
+      <option value="phone">Phone (fast)</option>
+      <option value="normal" selected>Normal</option>
+      <option value="high">High (PC)</option>
+    </select>
+    <button id="pauseBtn">Pause</button>
+    <button id="damBtn" class="warn" style="display:none">Break the Dam</button>
+    <button id="resetBtn">Reset</button>
+    <button id="shotBtn">Save Picture</button>
+  </div>
+</div>
+
+<main>
+  <canvas id="view"></canvas>
+  <div id="errbox" style="display:none;position:absolute;inset:auto 12px 52px 12px;background:#5c1616;color:#ffe1e1;border:1px solid #ff8a8a;padding:10px 14px;border-radius:10px;font-size:13px;z-index:5"></div>
+  <script>
+    window.addEventListener('error', function (e) {
+      var b = document.getElementById('errbox');
+      if (b) { b.style.display = 'block'; b.textContent = 'Something stopped the water: ' + (e.message || 'unknown error') + '. Please screenshot this and send it.'; }
+    });
+  </script>
+  <div id="hint">Drag on the water to splash. Pick the Boat tool and drag — the boat will follow and leave a wake.</div>
+</main>
+<footer>2D shallow-water physics on CPU (pipe model, after Matthias Müller). Honest limit: this is not full 3D Unreal quality — a CPU cannot do that in real time. What you get is real wave, foam, wet-sand and flood behaviour at phone-friendly speed.</footer>
+
+<script>
+'use strict';
+/* ============================================================
+   AquaFlux CPU — shallow-water simulation core (DOM-free).
+   Pipe model: each cell holds water depth; flux pipes between
+   cells move water from high surface to low surface.
+   This is the same family of math Fluid Flux uses in Unreal,
+   here running fully on CPU with typed arrays.
+   ============================================================ */
+
+function hash2(x, y, seed) {
+  let n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+function valueNoise(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi, seed), b = hash2(xi + 1, yi, seed);
+  const c = hash2(xi, yi + 1, seed), d = hash2(xi + 1, yi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y, seed) {
+  let sum = 0, amp = 0.55, freq = 1, norm = 0;
+  for (let o = 0; o < 4; o++) {
+    sum += amp * valueNoise(x * freq, y * freq, seed + o * 13);
+    norm += amp; amp *= 0.5; freq *= 2.1;
+  }
+  return sum / norm; // 0..1
+}
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+class ShallowWater {
+  constructor(w, h) {
+    this.w = w; this.h = h;
+    const n = w * h;
+    this.terrain = new Float32Array(n);   // land height
+    this.depth = new Float32Array(n);     // water depth
+    this.fluxR = new Float32Array(n);     // flow to right neighbour
+    this.fluxD = new Float32Array(n);     // flow to down neighbour
+    this.foam = new Float32Array(n);
+    this.wet = new Float32Array(n);       // wet-sand memory
+    this.building = new Uint8Array(n);
+    this.town = new Uint8Array(n);
+    this.baseR = new Float32Array(n);
+    this.baseG = new Float32Array(n);
+    this.baseB = new Float32Array(n);
+    this.gravity = 60;                    // tuned so waves move at a good visual speed
+  }
+  idx(x, y) { return y * this.w + x; }
+  surfaceAt(x, y) {
+    x = clamp(x | 0, 0, this.w - 1); y = clamp(y | 0, 0, this.h - 1);
+    const i = y * this.w + x;
+    return this.terrain[i] + this.depth[i];
+  }
+  depthAt(x, y) {
+    x = clamp(x | 0, 0, this.w - 1); y = clamp(y | 0, 0, this.h - 1);
+    return this.depth[y * this.w + x];
+  }
+  velocityAt(x, y) {
+    x = clamp(x | 0, 1, this.w - 2); y = clamp(y | 0, 1, this.h - 2);
+    const i = y * this.w + x;
+    const d = Math.max(this.depth[i], 0.25);
+    return {
+      vx: (this.fluxR[i] - this.fluxR[i - 1]) / d,
+      vy: (this.fluxD[i] - this.fluxD[i - this.w]) / d
+    };
+  }
+  totalWater() {
+    let s = 0;
+    for (let i = 0; i < this.depth.length; i++) s += this.depth[i];
+    return s;
+  }
+
+  step(dt, friction) {
+    const { w, h, terrain, depth, fluxR, fluxD, foam, wet } = this;
+    const damp = friction; // 0.98 .. 0.999
+    const g = this.gravity;
+
+    // 1) Update pipe fluxes from surface height difference.
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        const s = terrain[i] + depth[i];
+        if (x + 1 < w) {
+          const j = i + 1;
+          let f = (fluxR[i] + dt * g * (s - (terrain[j] + depth[j]))) * damp;
+          // No flow out of a dry cell.
+          if (depth[i] < 0.002 && f > 0) f = 0;
+          if (depth[j] < 0.002 && f < 0) f = 0;
+          fluxR[i] = f;
+        } else fluxR[i] = 0;
+        if (y + 1 < h) {
+          const j = i + w;
+          let f = (fluxD[i] + dt * g * (s - (terrain[j] + depth[j]))) * damp;
+          if (depth[i] < 0.002 && f > 0) f = 0;
+          if (depth[j] < 0.002 && f < 0) f = 0;
+          fluxD[i] = f;
+        } else fluxD[i] = 0;
+      }
+    }
+
+    // 2) Clamp outflow so a cell never sends more water than it has.
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        let out = 0;
+        if (fluxR[i] > 0) out += fluxR[i];
+        if (x > 0 && fluxR[i - 1] < 0) out -= fluxR[i - 1];
+        if (fluxD[i] > 0) out += fluxD[i];
+        if (y > 0 && fluxD[i - w] < 0) out -= fluxD[i - w];
+        const maxOut = depth[i] / dt;
+        if (out > maxOut && out > 0) {
+          const k = maxOut / out;
+          if (fluxR[i] > 0) fluxR[i] *= k;
+          if (x > 0 && fluxR[i - 1] < 0) fluxR[i - 1] *= k;
+          if (fluxD[i] > 0) fluxD[i] *= k;
+          if (y > 0 && fluxD[i - w] < 0) fluxD[i - w] *= k;
+        }
+      }
+    }
+
+    // 3) Move water, update foam + wetness.
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        let net = -fluxR[i] - fluxD[i];
+        if (x > 0) net += fluxR[i - 1];
+        if (y > 0) net += fluxD[i - w];
+        let d = depth[i] + dt * net;
+        if (d < 0) d = 0;
+        if (d < 0.0015) d = 0;
+        depth[i] = d;
+
+        // Foam: fast shallow water and breaking edges make foam.
+        const speed = Math.abs(fluxR[i]) + Math.abs(fluxD[i]);
+        let f = foam[i] * 0.972;
+        if (d > 0.015 && d < 0.6) {
+          const surf = terrain[i] + d;
+          const gx = Math.abs((x + 1 < w ? terrain[i + 1] + depth[i + 1] : surf) - surf);
+          const gy = Math.abs((y + 1 < h ? terrain[i + w] + depth[i + w] : surf) - surf);
+          const grad = gx + gy;
+          let gain = 0;
+          if (speed > 0.20) gain += Math.min(0.018, (speed - 0.20) * 0.05);
+          if (grad > 0.055) gain += Math.min(0.016, (grad - 0.055) * 0.22);
+          f += gain * clamp(1.15 - d / 0.6, 0.15, 1);
+        }
+        foam[i] = f > 1 ? 1 : f;
+
+        // Wet sand: land that was under water stays dark for a while.
+        if (d > 0.02) wet[i] = 1;
+        else wet[i] *= 0.9985;
+      }
+    }
+  }
+
+  splash(gx, gy, radius, amount) {
+    const r = Math.ceil(radius);
+    for (let y = Math.max(0, gy - r); y <= Math.min(this.h - 1, gy + r); y++) {
+      for (let x = Math.max(0, gx - r); x <= Math.min(this.w - 1, gx + r); x++) {
+        const dx = x - gx, dy = y - gy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > radius) continue;
+        const fall = Math.cos(dist / radius * Math.PI * 0.5);
+        const i = y * this.w + x;
+        this.depth[i] = Math.max(0, this.depth[i] + amount * fall * fall);
+        if (amount > 0) this.foam[i] = Math.min(1, this.foam[i] + amount * fall * 1.6);
+      }
+    }
+  }
+
+  editTerrain(gx, gy, radius, amount) {
+    const r = Math.ceil(radius);
+    for (let y = Math.max(0, gy - r); y <= Math.min(this.h - 1, gy + r); y++) {
+      for (let x = Math.max(0, gx - r); x <= Math.min(this.w - 1, gx + r); x++) {
+        const dx = x - gx, dy = y - gy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > radius) continue;
+        const fall = Math.cos(dist / radius * Math.PI * 0.5);
+        const i = y * this.w + x;
+        this.terrain[i] = clamp(this.terrain[i] + amount * fall * fall, -2.2, 3.2);
+        this.building[i] = 0;
+      }
+    }
+  }
+
+  computeColors() {
+    const { w, h, terrain, building, town, baseR, baseG, baseB } = this;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const t = terrain[i];
+        const tx = terrain[y * w + Math.min(w - 1, x + 1)] - terrain[y * w + Math.max(0, x - 1)];
+        const ty = terrain[Math.min(h - 1, y + 1) * w + x] - terrain[Math.max(0, y - 1) * w + x];
+        const slope = Math.sqrt(tx * tx + ty * ty);
+        const n = fbm(x * 0.08, y * 0.08, 7);
+        let r, g, b;
+        if (town[i] && !building[i]) {
+          const s = 0.88 + n * 0.22;
+          if (hash2(Math.floor(x / 9), Math.floor(y / 9), 53) > 0.72) {
+            r = 92 * s; g = 128 * s; b = 74 * s;   // grass plots
+          } else {
+            r = 124 * s; g = 128 * s; b = 118 * s; // streets / pavement
+          }
+        } else if (building[i]) {
+          const roof = 0.75 + n * 0.4;
+          r = 150 * roof; g = 120 * roof; b = 105 * roof;
+        } else if (t < -0.55) {          // deep sea floor
+          r = 52; g = 84; b = 78;
+        } else if (t < 0.06) {           // sand
+          const s = 0.88 + n * 0.24;
+          r = 232 * s; g = 205 * s; b = 150 * s;
+        } else if (t < 1.15) {           // grass
+          const s = 0.8 + n * 0.45;
+          r = 74 * s; g = 138 * s; b = 62 * s;
+          if (hash2(x, y, 31) > 0.93) { r *= 0.55; g *= 0.7; b *= 0.55; } // tree speckle
+        } else if (t < 2.15) {           // dry hill / forest
+          const s = 0.8 + n * 0.4;
+          r = 96 * s; g = 118 * s; b = 58 * s;
+        } else {                          // rock peak
+          const s = 0.8 + n * 0.4;
+          r = 128 * s; g = 124 * s; b = 118 * s;
+        }
+        if (slope > 0.78 && !building[i] && !town[i]) { // steep = rock
+          const k = clamp((slope - 0.78) * 1.3, 0, 0.85);
+          r = lerp(r, 118, k); g = lerp(g, 112, k); b = lerp(b, 104, k);
+        }
+        // Simple sun shading from terrain slope.
+        const shade = clamp(1 + (tx * -0.55 + ty * -0.35), 0.62, 1.28);
+        baseR[i] = clamp(r * shade, 0, 255);
+        baseG[i] = clamp(g * shade, 0, 255);
+        baseB[i] = clamp(b * shade, 0, 255);
+      }
+    }
+  }
+}
+
+/* ---------------- Scenes (terrain + starting water) ---------------- */
+
+function buildScene(sim, preset) {
+  const { w, h, terrain, depth, building } = sim;
+  terrain.fill(0); depth.fill(0); building.fill(0); sim.town.fill(0);
+  sim.fluxR.fill(0); sim.fluxD.fill(0); sim.foam.fill(0); sim.wet.fill(0);
+  const aspect = w / h;
+
+  for (let y = 0; y < h; y++) {
+    const v = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      const i = y * w + x;
+      const n = fbm(u * 6, v * 6, 3);
+      const n2 = fbm(u * 14 + 9, v * 14 + 9, 5);
+      let t = 0;
+
+      if (preset === 'island') {
+        // Island right of centre, open sea on the left for incoming waves.
+        const dx = (u - 0.62) * aspect, dy = v - 0.5;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const island = Math.exp(-dist * dist * 7.5) * 3.1;
+        const dx2 = (u - 0.86) * aspect, dy2 = v - 0.16;
+        const islet = Math.exp(-(dx2 * dx2 + dy2 * dy2) * 22) * 2.1;
+        t = -1.35 + island + islet + (n - 0.5) * 0.85 + (n2 - 0.5) * 0.22;
+        if (t < -0.9) t = -0.9 - (Math.abs(t) - 0.9) * 0.4; // flatten deep floor
+      } else if (preset === 'river') {
+        // Winding valley running top to bottom.
+        const centre = 0.5 + Math.sin(v * 5.2) * 0.17 + Math.sin(v * 11) * 0.04;
+        const d = Math.abs(u - centre) * aspect;
+        t = -0.55 + Math.pow(d * 2.15, 1.6) * 1.05 + (n - 0.5) * 0.55 + (1 - v) * 0.85
+          + clamp(d * 3.2, 0, 0.38); // lifted banks
+        if (d < 0.045) t = Math.min(t, -0.78 + (1 - v) * 0.85); // carved channel
+      } else if (preset === 'waterfall') {
+        // High plateau, cliff, pool below.
+        const cliff = 0.46 + Math.sin(u * 9) * 0.02;
+        const channel = Math.abs(u - 0.5) * aspect;
+        if (v < cliff) {
+          t = 1.45 + (n - 0.5) * 0.45 + (cliff - v) * 0.5;
+          if (channel < 0.09) t += 0.28; // levee so the stream stays in its bed
+          if (channel < 0.045) t = 1.02 + (cliff - v) * 0.45; // stream bed
+        } else {
+          const drop = clamp((v - cliff) * 16, 0, 1);
+          const bowl = -1.05 + Math.pow(Math.abs(u - 0.5) * 1.7, 2) * 1.5
+                     + Math.max(0, v - 0.80) * 5.0 + (n - 0.5) * 0.28;
+          t = lerp(1.42, bowl, drop);
+          if (channel < 0.045 && v < 0.56) t = Math.min(t, lerp(1.02, -0.95, drop)); // fall chute
+        }
+      } else if (preset === 'lake') {
+        const dx = (u - 0.5) * aspect, dy = v - 0.52;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        t = Math.min(1.9, -1.15 + Math.pow(dist * 1.85, 2.1) * 2.4 + (n - 0.5) * 0.55);
+      } else if (preset === 'flood') {
+        // Reservoir behind a dam on the left, flat town valley on the right.
+        t = 0.12 + (n - 0.5) * 0.14;
+        if (u < 0.24) t = -0.85 + (n - 0.5) * 0.2;              // reservoir bed
+        if (u >= 0.24 && u < 0.285) t = 1.65;                    // the dam wall
+        if (v < 0.05 || v > 0.95) t = Math.max(t, 1.1);          // valley walls
+        if (u > 0.96) t = Math.max(t, 1.1);
+        // Town blocks (raised terrain, roof colour).
+        if (u > 0.34 && u < 0.96 && v > 0.06 && v < 0.94) sim.town[i] = 1;
+        if (u > 0.38 && u < 0.93 && v > 0.1 && v < 0.9) {
+          const bx = Math.floor((u - 0.38) / 0.085), by = Math.floor((v - 0.1) / 0.13);
+          const fx = ((u - 0.38) / 0.085) % 1, fy = ((v - 0.1) / 0.13) % 1;
+          if (fx > 0.18 && fx < 0.82 && fy > 0.2 && fy < 0.8 && hash2(bx, by, 17) > 0.22) {
+            t = 0.95 + hash2(bx, by, 23) * 0.5;
+            building[i] = 1;
+          }
+        }
+      }
+      terrain[i] = t;
+    }
+  }
+
+  // Starting water: fill everything below sea level 0.
+  for (let i = 0; i < terrain.length; i++) {
+    depth[i] = Math.max(0, -terrain[i]);
+    if (preset === 'flood' && terrain[i] < 0) depth[i] = Math.max(0, 1.32 - terrain[i]);
+    if (preset === 'river') depth[i] = 0; // filled below, following the slope
+    if (preset === 'waterfall' && terrain[i] > 1.0) depth[i] = 0; // stream fills from source
+  }
+  if (preset === 'river') {
+    for (let y = 0; y < h; y++) {
+      const v = y / (h - 1);
+      const centre = 0.5 + Math.sin(v * 5.2) * 0.17 + Math.sin(v * 11) * 0.04;
+      const surface = 0.02 + (1 - v) * 0.85;
+      for (let x = 0; x < w; x++) {
+        const u = x / (w - 1);
+        if (Math.abs(u - centre) * aspect < 0.085) {
+          const i = y * w + x;
+          depth[i] = Math.max(0, surface - terrain[i]);
+        }
+      }
+    }
+  }
+  if (preset === 'waterfall') {
+    // Pre-fill the stream channel so the fall starts at once.
+    for (let y = 0; y < h; y++) {
+      const v = y / (h - 1);
+      if (v > 0.47) break;
+      for (let x = 0; x < w; x++) {
+        const u = x / (w - 1);
+        if (Math.abs(u - 0.5) * aspect < 0.045) {
+          const i = y * w + x;
+          depth[i] = Math.max(0, 1.52 + (0.46 - v) * 0.45 - terrain[i]);
+        }
+      }
+    }
+  }
+  sim.computeColors();
+}
+
+/* Per-step scene drivers: waves, sources, sinks, rain. DOM-free. */
+function sceneTick(sim, preset, t, dt, settings) {
+  const { w, h, terrain, depth, foam } = sim;
+  const aspect = w / h;
+
+  if (preset === 'island') {
+    // Wave train entering from the left edge.
+    const amp = settings.waves * 0.38;
+    for (let y = 0; y < h; y++) {
+      const v = y / (h - 1);
+      const wave = Math.sin(t * 1.9 - v * 2.2) * amp
+                 + Math.sin(t * 3.7 - v * 5.0) * amp * 0.35;
+      for (let x = 0; x < 3; x++) {
+        const i = y * w + x;
+        const target = Math.max(0, wave - terrain[i]);
+        depth[i] += (target - depth[i]) * 0.35;
+      }
+      // Gentle absorbing edge on the right so waves do not bounce hard.
+      const i = y * w + (w - 1);
+      depth[i] += (Math.max(0, -terrain[i]) - depth[i]) * 0.05;
+    }
+    // Foam bands where waves wash the beach.
+    const foamStrength = 0.25 + settings.waves * 0.75;
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        const d = depth[i];
+        if (d > 0.02 && d < 0.30 && terrain[i] > -0.38) {
+          const band = 0.5 + 0.5 * Math.sin(t * 1.9 - x * 0.10 - y * 0.03);
+          const target = foamStrength * (0.30 + 0.55 * band) * (1 - d / 0.30);
+          if (sim.foam[i] < target) sim.foam[i] = target;
+        }
+      }
+    }
+  } else if (preset === 'river') {
+    // Source at the top of the channel, sink at the bottom.
+    const flow = 0.5 + settings.waves * 1.6;
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      const centre = 0.5 + Math.sin(0) * 0.17;
+      if (Math.abs(u - centre) * aspect < 0.06) {
+        for (let y = 0; y < 3; y++) {
+          const i = y * w + x;
+          depth[i] = Math.min(depth[i] + flow * dt * 2.2, 1.05 - terrain[i]);
+        }
+      }
+      for (let y = h - 2; y < h; y++) {
+        const i = y * w + x;
+        depth[i] *= 0.92;
+      }
+    }
+  } else if (preset === 'waterfall') {
+    const flow = 0.6 + settings.waves * 1.8;
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      if (Math.abs(u - 0.5) * aspect < 0.045) {
+        for (let y = 0; y < 3; y++) {
+          const i = y * w + x;
+          depth[i] = Math.min(depth[i] + flow * dt * 2.4, 1.80 - terrain[i]);
+        }
+      }
+    }
+    // Impact foam where the fall lands.
+    const fy = Math.floor(h * 0.525);
+    for (let y = fy - 2; y < fy + 3; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = x / (w - 1);
+        if (Math.abs(u - 0.5) * aspect < 0.055) {
+          const i = y * w + x;
+          if (depth[i] > 0.05) foam[i] = Math.min(1, foam[i] + dt * 1.15 * (0.4 + settings.waves));
+        }
+      }
+    }
+  }
+
+  if (settings.rain > 0.01) {
+    const drops = Math.floor(settings.rain * w * h * 0.004) + 1;
+    for (let k = 0; k < drops; k++) {
+      const x = (Math.random() * w) | 0, y = (Math.random() * h) | 0;
+      const i = y * w + x;
+      depth[i] += 0.012 * settings.rain;
+      if (depth[i] > 0.03) foam[i] = Math.min(1, foam[i] + 0.35);
+    }
+  }
+}
+
+function breakDam(sim) {
+  const { w, h, terrain } = sim;
+  for (let y = 0; y < h; y++) {
+    const v = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      if (u >= 0.24 && u < 0.285 && v > 0.27 && v < 0.73) {
+        terrain[y * w + x] = 0.05; // breach in the middle of the dam
+      }
+    }
+  }
+  sim.computeColors();
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { ShallowWater, buildScene, sceneTick, breakDam };
+}
+</script>
+
+<script>
+'use strict';
+/* ---------------- Screen, tools, boat, spray ---------------- */
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d');
+const statsEl = document.getElementById('stats');
+const hintEl = document.getElementById('hint');
+const off = document.createElement('canvas');
+const offCtx = off.getContext('2d');
+let imgData = null;
+
+const SIZES = { phone: [128, 96], normal: [192, 144], high: [256, 192] };
+let sim = null, preset = 'island', tool = 'splash';
+let paused = false, simTime = 0, colorsDirty = false, lastColorFix = 0;
+let boat = null, crates = [], spray = [];
+let fpsEMA = 60, lastStats = 0, lowFpsSince = 0;
+
+const settings = { waves: 0.55, rain: 0, flow: 0.70 };
+const HINTS = {
+  island: 'Waves roll in from the left and break on the beach. Drag to splash, or use the Boat tool.',
+  river: 'Water flows down the winding valley. Dig a new channel and watch the river take it.',
+  waterfall: 'The stream falls into the pool. Raise the Waves slider for a stronger fall.',
+  lake: 'Rain fills the lake. Drag to make waves, or raise land to build an island.',
+  flood: 'A town below a dam. Press "Break the Dam" and watch the flood spread through the streets.'
+};
+
+function friction() { return 0.985 + settings.flow * 0.014; }
+
+function findWater(minDepth, preferX) {
+  for (let tries = 0; tries < 4000; tries++) {
+    const x = 4 + Math.random() * (sim.w - 8);
+    const y = 4 + Math.random() * (sim.h - 8);
+    if (preferX !== undefined && Math.abs(x / sim.w - preferX) > 0.3 && tries < 2500) continue;
+    if (sim.depthAt(x, y) > minDepth) return { x, y };
+  }
+  return { x: sim.w * 0.2, y: sim.h * 0.5 };
+}
+
+function reset(newPreset) {
+  preset = newPreset || preset;
+  const q = document.getElementById('quality').value;
+  const [w, h] = SIZES[q];
+  sim = new ShallowWater(w, h);
+  buildScene(sim, preset);
+  off.width = w; off.height = h;
+  imgData = offCtx.createImageData(w, h);
+  simTime = 0; spray = []; colorsDirty = false;
+
+  const bp = findWater(0.45, preset === 'island' ? 0.18 : undefined);
+  boat = { x: bp.x, y: bp.y, angle: 0.4, speed: 0, tx: bp.x, ty: bp.y, hasTarget: false };
+  crates = [];
+  for (let k = 0; k < 7; k++) {
+    const p = findWater(0.35);
+    crates.push({ x: p.x, y: p.y, angle: Math.random() * 6.28, spin: (Math.random() - 0.5) * 0.7 });
+  }
+  document.getElementById('damBtn').style.display = preset === 'flood' ? '' : 'none';
+  hintEl.textContent = HINTS[preset];
+  if (preset === 'lake' && settings.rain < 0.1) {
+    settings.rain = 0.65;
+    document.getElementById('rain').value = 65;
+  }
+}
+
+function resize() {
+  const main = canvas.parentElement;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  canvas.width = Math.max(320, Math.floor(main.clientWidth * dpr));
+  canvas.height = Math.max(240, Math.floor(main.clientHeight * dpr));
+}
+window.addEventListener('resize', resize);
+
+/* ---------- Rendering: depth colour, caustics, sun glint, foam ---------- */
+function render() {
+  const { w, h, terrain, depth, foam, wet, baseR, baseG, baseB } = sim;
+  const px = imgData.data;
+  const t = simTime;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      let r = baseR[i], g = baseG[i], b = baseB[i];
+      const d = depth[i];
+
+      if (d < 0.03 && wet[i] > 0.03 && terrain[i] < 0.35) {
+        const k = 1 - 0.38 * wet[i]; // wet sand stays dark after a wave
+        r *= k; g *= k; b *= k;
+      }
+
+      if (d > 0.008) {
+        const mix = 1 - Math.exp(-d * 1.45);
+        // Shallow turquoise -> mid blue -> deep blue.
+        let wr, wg, wb;
+        if (mix < 0.5) {
+          const k = mix * 2;
+          wr = lerp(72, 20, k); wg = lerp(208, 128, k); wb = lerp(196, 196, k);
+        } else {
+          const k = (mix - 0.5) * 2;
+          wr = lerp(20, 7, k); wg = lerp(128, 52, k); wb = lerp(196, 118, k);
+        }
+        const alpha = clamp(0.44 + d * 0.70, 0, 0.96);
+        r = lerp(r, wr, alpha); g = lerp(g, wg, alpha); b = lerp(b, wb, alpha);
+
+        // Caustic light pattern in shallow water.
+        if (d < 0.75) {
+          const c = Math.sin(x * 0.55 + t * 2.3 + Math.sin(y * 0.42 - t * 1.7) * 1.7)
+                  * Math.sin(y * 0.52 - t * 2.0 + Math.sin(x * 0.36 + t * 1.3) * 1.5);
+          const add = Math.max(0, c) * 26 * (1 - d / 0.75);
+          g += add; b += add * 0.9; r += add * 0.45;
+        }
+        // Sun glint from surface slope.
+        const sx = (x + 1 < w ? terrain[i + 1] + depth[i + 1] : terrain[i] + d)
+                 - (x > 0 ? terrain[i - 1] + depth[i - 1] : terrain[i] + d);
+        const sy = (y + 1 < h ? terrain[i + w] + depth[i + w] : terrain[i] + d)
+                 - (y > 0 ? terrain[i - w] + depth[i - w] : terrain[i] + d);
+        const spec = clamp((-sx * 1.5 - sy * 1.1), 0, 1);
+        const glint = spec * spec * 95;
+        r += glint; g += glint; b += glint;
+      }
+
+      const f = foam[i];
+      if (f > 0.02) {
+        const tex = 0.72 + 0.5 * hash2(x, y, 41);
+        const k = clamp(f * tex, 0, 1) * 0.88;
+        r = lerp(r, 248, k); g = lerp(g, 252, k); b = lerp(b, 255, k);
+      }
+
+      const o = i * 4;
+      px[o] = r > 255 ? 255 : r;
+      px[o + 1] = g > 255 ? 255 : g;
+      px[o + 2] = b > 255 ? 255 : b;
+      px[o + 3] = 255;
+    }
+  }
+  offCtx.putImageData(imgData, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+  drawObjects();
+}
+
+function drawObjects() {
+  const sx = canvas.width / sim.w, sy = canvas.height / sim.h;
+  const unit = Math.min(sx, sy);
+
+  // Floating crates.
+  for (const c of crates) {
+    const bob = Math.sin(simTime * 2.4 + c.x * 0.3) * unit * 0.12;
+    ctx.save();
+    ctx.translate(c.x * sx, c.y * sy + bob);
+    ctx.rotate(c.angle);
+    const s = unit * 2.6;
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(-s / 2 + 2, -s / 2 + 3, s, s);
+    ctx.fillStyle = '#a9743c';
+    ctx.fillRect(-s / 2, -s / 2, s, s);
+    ctx.strokeStyle = '#7c5226'; ctx.lineWidth = Math.max(1, unit * 0.35);
+    ctx.strokeRect(-s / 2, -s / 2, s, s);
+    ctx.beginPath();
+    ctx.moveTo(-s / 2, -s / 2); ctx.lineTo(s / 2, s / 2);
+    ctx.moveTo(s / 2, -s / 2); ctx.lineTo(-s / 2, s / 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Boat (top-down hull).
+  if (boat) {
+    const bob = Math.sin(simTime * 2.8) * unit * 0.14;
+    const L = unit * 7.5, Wd = unit * 3.1;
+    ctx.save();
+    ctx.translate(boat.x * sx, boat.y * sy + bob);
+    ctx.rotate(boat.angle);
+    ctx.fillStyle = 'rgba(0,0,0,0.30)';
+    hullPath(L, Wd, unit * 0.7); ctx.fill();
+    ctx.fillStyle = '#f4f7f9';
+    hullPath(L, Wd, 0); ctx.fill();
+    ctx.strokeStyle = '#c33d2e'; ctx.lineWidth = Math.max(1.4, unit * 0.55);
+    hullPath(L * 0.96, Wd * 0.92, 0); ctx.stroke();
+    ctx.fillStyle = '#2b6ea8';
+    ctx.fillRect(-L * 0.22, -Wd * 0.30, L * 0.34, Wd * 0.60);
+    ctx.fillStyle = '#bfe6ff';
+    ctx.fillRect(L * 0.02, -Wd * 0.24, L * 0.10, Wd * 0.48);
+    ctx.restore();
+  }
+
+  // Spray + rain particles.
+  ctx.fillStyle = 'rgba(240,250,255,0.9)';
+  for (const p of spray) {
+    const px = p.x * sx, py = (p.y - p.z * 0.55) * sy;
+    if (p.rain) {
+      ctx.strokeStyle = 'rgba(190,225,255,0.55)';
+      ctx.lineWidth = Math.max(1, unit * 0.28);
+      ctx.beginPath();
+      ctx.moveTo(px, py); ctx.lineTo(px - unit * 0.5, py + unit * 2.2);
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha = clamp(p.life, 0, 1) * 0.9;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(1, unit * p.size), 0, 6.283);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function hullPath(L, Wd, dy) {
+  ctx.beginPath();
+  ctx.moveTo(L * 0.55, dy);
+  ctx.quadraticCurveTo(L * 0.18, -Wd * 0.55 + dy, -L * 0.45, -Wd * 0.42 + dy);
+  ctx.lineTo(-L * 0.45, Wd * 0.42 + dy);
+  ctx.quadraticCurveTo(L * 0.18, Wd * 0.55 + dy, L * 0.55, dy);
+  ctx.closePath();
+}
+
+/* ---------- Boat, crates, spray updates ---------- */
+function spawnSpray(x, y, count, power) {
+  for (let k = 0; k < count && spray.length < 900; k++) {
+    spray.push({
+      x: x + (Math.random() - 0.5) * 2, y: y + (Math.random() - 0.5) * 2,
+      z: 0.2, vx: (Math.random() - 0.5) * power, vy: (Math.random() - 0.5) * power * 0.6,
+      vz: power * (0.55 + Math.random() * 0.7),
+      life: 0.7 + Math.random() * 0.5, size: 0.32 + Math.random() * 0.4, rain: false
+    });
+  }
+}
+
+function updateObjects(dt) {
+  // Boat steering toward its target.
+  if (boat && boat.hasTarget) {
+    const dx = boat.tx - boat.x, dy = boat.ty - boat.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist > 2.2) {
+      const want = Math.atan2(dy, dx);
+      let turn = want - boat.angle;
+      while (turn > Math.PI) turn -= Math.PI * 2;
+      while (turn < -Math.PI) turn += Math.PI * 2;
+      boat.angle += clamp(turn, -1.9 * dt, 1.9 * dt);
+      boat.speed = Math.min(boat.speed + 26 * dt, 17);
+    } else {
+      boat.speed = Math.max(0, boat.speed - 20 * dt);
+    }
+  } else if (boat) {
+    boat.speed = Math.max(0, boat.speed - 8 * dt);
+  }
+  if (boat && boat.speed > 0.05) {
+    const nx = boat.x + Math.cos(boat.angle) * boat.speed * dt;
+    const ny = boat.y + Math.sin(boat.angle) * boat.speed * dt;
+    if (sim.depthAt(nx + Math.cos(boat.angle) * 3, ny + Math.sin(boat.angle) * 3) > 0.14) {
+      boat.x = clamp(nx, 3, sim.w - 4);
+      boat.y = clamp(ny, 3, sim.h - 4);
+      // Wake: dip at the bow, raised foamy water at the stern.
+      const sternX = boat.x - Math.cos(boat.angle) * 3.4;
+      const sternY = boat.y - Math.sin(boat.angle) * 3.4;
+      sim.splash(sternX | 0, sternY | 0, 2.4, 0.0035 * boat.speed);
+      const si = clamp(sternY | 0, 0, sim.h - 1) * sim.w + clamp(sternX | 0, 0, sim.w - 1);
+      sim.foam[si] = Math.min(1, sim.foam[si] + 0.12);
+      if (boat.speed > 9 && Math.random() < 0.6) {
+        spawnSpray(boat.x + Math.cos(boat.angle) * 3.6, boat.y + Math.sin(boat.angle) * 3.6, 2, 5);
+      }
+    } else {
+      boat.speed *= 0.4; // shallow water: boat grounds
+    }
+  }
+
+  for (const c of crates) {
+    if (sim.depthAt(c.x, c.y) > 0.05) {
+      const v = sim.velocityAt(c.x, c.y);
+      c.x = clamp(c.x + v.vx * dt * 0.55, 2, sim.w - 3);
+      c.y = clamp(c.y + v.vy * dt * 0.55, 2, sim.h - 3);
+      c.angle += c.spin * dt * (0.4 + Math.min(1, Math.abs(v.vx) + Math.abs(v.vy)));
+    }
+  }
+
+  if (preset === 'waterfall') {
+    spawnSpray(sim.w * 0.5 + (Math.random() - 0.5) * sim.w * 0.045, sim.h * 0.53, 3, 7);
+  }
+  if (settings.rain > 0.02) {
+    const n = Math.floor(settings.rain * 14);
+    for (let k = 0; k < n && spray.length < 900; k++) {
+      spray.push({
+        x: Math.random() * sim.w, y: Math.random() * sim.h, z: 16 + Math.random() * 8,
+        vx: -3, vy: 0, vz: -52, life: 1, size: 0.3, rain: true
+      });
+    }
+  }
+  for (let k = spray.length - 1; k >= 0; k--) {
+    const p = spray[k];
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (!p.rain) p.vz -= 55 * dt;
+    p.z += p.vz * dt;
+    p.life -= dt * 0.9;
+    if (p.z <= 0 || p.life <= 0) spray.splice(k, 1);
+  }
+}
+
+/* ---------- Pointer tools ---------- */
+let dragging = false, lastApply = 0;
+function pointerGrid(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / r.width * sim.w,
+    y: (e.clientY - r.top) / r.height * sim.h
+  };
+}
+function applyTool(p, first) {
+  const now = performance.now();
+  if (!first && now - lastApply < 24) return;
+  lastApply = now;
+  if (tool === 'splash') {
+    sim.splash(p.x | 0, p.y | 0, sim.w * 0.038, first ? 0.16 : 0.075);
+    spawnSpray(p.x, p.y, first ? 26 : 10, 9);
+  } else if (tool === 'boat') {
+    boat.tx = clamp(p.x, 3, sim.w - 4);
+    boat.ty = clamp(p.y, 3, sim.h - 4);
+    boat.hasTarget = true;
+  } else if (tool === 'raise' || tool === 'dig') {
+    sim.editTerrain(p.x | 0, p.y | 0, sim.w * 0.045, tool === 'raise' ? 0.055 : -0.055);
+    colorsDirty = true;
+  }
+}
+canvas.addEventListener('pointerdown', e => {
+  dragging = true;
+  canvas.setPointerCapture(e.pointerId);
+  applyTool(pointerGrid(e), true);
+});
+canvas.addEventListener('pointermove', e => { if (dragging) applyTool(pointerGrid(e), false); });
+canvas.addEventListener('pointerup', () => { dragging = false; });
+canvas.addEventListener('pointercancel', () => { dragging = false; });
+
+/* ---------- Controls ---------- */
+document.querySelectorAll('#presets button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#presets button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    reset(btn.dataset.preset);
+  });
+});
+document.querySelectorAll('#tools button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#tools button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    tool = btn.dataset.tool;
+    if (tool === 'boat') hintEl.textContent = 'Drag on the water — the boat follows and leaves a wake. WASD / arrow keys also steer.';
+    else if (tool === 'raise') hintEl.textContent = 'Drag to raise land. Build an island and watch waves break on it.';
+    else if (tool === 'dig') hintEl.textContent = 'Drag to dig land down. Dig a channel and water will flow into it.';
+    else hintEl.textContent = HINTS[preset];
+  });
+});
+document.getElementById('waves').addEventListener('input', e => { settings.waves = e.target.value / 100; });
+document.getElementById('rain').addEventListener('input', e => { settings.rain = e.target.value / 100; });
+document.getElementById('flow').addEventListener('input', e => { settings.flow = e.target.value / 100; });
+document.getElementById('quality').addEventListener('change', () => reset(preset));
+const pauseBtn = document.getElementById('pauseBtn');
+function setPaused(v) { paused = v; pauseBtn.textContent = paused ? 'Play' : 'Pause'; }
+pauseBtn.addEventListener('click', () => setPaused(!paused));
+document.getElementById('resetBtn').addEventListener('click', () => reset(preset));
+document.getElementById('damBtn').addEventListener('click', () => {
+  breakDam(sim);
+  spawnSpray(sim.w * 0.27, sim.h * 0.5, 90, 13);
+  hintEl.textContent = 'Dam broken. The reservoir is flooding the town. Crates and the boat ride the flood.';
+});
+document.getElementById('shotBtn').addEventListener('click', () => {
+  render();
+  canvas.toBlob(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'aquaflux-' + preset + '.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  });
+});
+window.addEventListener('keydown', e => {
+  const dirs = { w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0],
+                 arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] };
+  const k = e.key.toLowerCase();
+  if (k === ' ') { e.preventDefault(); setPaused(!paused); }
+  else if (dirs[k] && boat) {
+    boat.tx = clamp(boat.x + dirs[k][0] * 34, 3, sim.w - 4);
+    boat.ty = clamp(boat.y + dirs[k][1] * 34, 3, sim.h - 4);
+    boat.hasTarget = true;
+  }
+});
+
+/* ---------- Main loop ---------- */
+let lastFrame = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - lastFrame) / 1000;
+  lastFrame = now;
+  if (dt > 0.06) dt = 0.06;
+  if (dt > 0) fpsEMA = fpsEMA * 0.92 + (1 / Math.max(dt, 0.001)) * 0.08;
+
+  if (!paused) {
+    const stepDt = 1 / 120;
+    const steps = clamp(Math.round(dt / stepDt), 1, 3);
+    for (let s = 0; s < steps; s++) {
+      sceneTick(sim, preset, simTime, stepDt, settings);
+      sim.step(stepDt, friction());
+      simTime += stepDt;
+    }
+    updateObjects(dt);
+  }
+  if (colorsDirty && now - lastColorFix > 130) {
+    sim.computeColors();
+    colorsDirty = false;
+    lastColorFix = now;
+  }
+  render();
+
+  if (now - lastStats > 500) {
+    lastStats = now;
+    statsEl.textContent = Math.round(fpsEMA) + ' FPS · ' + sim.w + '×' + sim.h +
+      ' water cells · CPU only, no GPU';
+    if (fpsEMA < 22 && document.getElementById('quality').value !== 'phone') {
+      if (!lowFpsSince) lowFpsSince = now;
+      else if (now - lowFpsSince > 3500) {
+        hintEl.textContent = 'Running slow on this device. Switch Quality to "Phone (fast)" for smooth water.';
+        lowFpsSince = 0;
+      }
+    } else lowFpsSince = 0;
+  }
+}
+
+/* Start: phone screens default to the fast size. */
+if (window.innerWidth < 700 || (navigator.hardwareConcurrency || 8) <= 4) {
+  document.getElementById('quality').value = 'phone';
+}
+resize();
+reset('island');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
