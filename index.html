@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AquaFlux Ultra v9 — Real 3D Water Simulation</title>
+<title>AquaFlux Ultra v10 — Real 3D Water Simulation</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; height: 100dvh; }
@@ -71,7 +71,7 @@
 </head>
 <body>
 <header>
-  <h1>AquaFlux <span>Ultra v9</span></h1>
+  <h1>AquaFlux <span>Ultra v10</span></h1>
   <div class="sub">Real 3D shallow-water simulation — same core math as Fluid Flux. Ultra view uses your GPU for smooth water; CPU 3D and Map views need no GPU.</div>
   <div id="stats">loading water…</div>
 </header>
@@ -437,11 +437,11 @@ function buildScene(sim, preset) {
       } else if (preset === 'beach') {
         // Real beach: sea on the left, wide flat wet sand, dry sand right,
         // one big dark rock standing in the surf like the reference video.
-        const shore = 0.52 + Math.sin(v * 4.2) * 0.035;
-        t = (u - shore) * 2.6 - 0.06 + (n - 0.5) * 0.10 + (n2 - 0.5) * 0.05;
+        const shore = 0.48 + Math.sin(v * 4.2) * 0.035;
+        t = (u - shore) * 1.65 - 0.06 + (n - 0.5) * 0.07 + (n2 - 0.5) * 0.04;
         if (u > 0.86) t += (u - 0.86) * 2.2; // dry sand rises behind camera
         const rdx = (u - 0.30) * aspect, rdy = v - 0.30;
-        const rock = Math.exp(-(rdx * rdx + rdy * rdy) * 130) * 1.45 + Math.exp(-(rdx * rdx + rdy * rdy) * 420) * 0.35;
+        const rock = Math.exp(-(rdx * rdx + rdy * rdy) * 62) * 1.22 + Math.exp(-(rdx * rdx + rdy * rdy) * 210) * 0.42;
         t += rock;
         const rdx2 = (u - 0.40) * aspect, rdy2 = v - 0.78;
         t += Math.exp(-(rdx2 * rdx2 + rdy2 * rdy2) * 900) * 0.55; // small rock
@@ -533,6 +533,25 @@ function sceneTick(sim, preset, t, dt, settings) {
       // Gentle absorbing edge on the right so waves do not bounce hard.
       const i = y * w + (w - 1);
       depth[i] += (Math.max(0, -terrain[i]) - depth[i]) * 0.05;
+    }
+    if (preset === 'beach') {
+      // Swash: the set wave sends a thin sheet rushing up the wet sand,
+      // then it slides back, like the reference video.
+      const swash = Math.pow(0.5 + 0.5 * Math.sin(t * 1.75 - 0.9), 3) * settings.waves;
+      if (swash > 0.03) {
+        for (let y = 0; y < h; y++) {
+          const row = y * w;
+          for (let x = 0; x < w; x++) {
+            const i = row + x;
+            const tr = terrain[i];
+            if (tr > -0.18 && tr < 0.34) {
+              const reach = 1 - Math.abs(tr - 0.02) / 0.36;
+              depth[i] = Math.max(depth[i], swash * 0.12 * Math.max(0, reach));
+              if (tr > -0.05) foam[i] = Math.min(1, foam[i] + dt * 1.2 * swash * reach);
+            }
+          }
+        }
+      }
     }
     // Foam where waves wash the beach, plus breaker bands further out
     // where incoming waves steepen and spill before the shore.
@@ -1031,6 +1050,11 @@ function reset(newPreset) {
           hash2(x, y, 77) > 0.84) {
         trees.push({ x: x + hash2(x, y, 78) * 2 - 1, y: y + hash2(x, y, 79) * 2 - 1, s: 0.8 + hash2(x, y, 80) * 0.75 });
       }
+    }
+  }
+  if (preset === 'beach') {
+    for (let i = 0; i < sim.terrain.length; i++) {
+      sim.wet[i] = sim.terrain[i] < 0.30 ? 1 : Math.max(0, 1 - (sim.terrain[i] - 0.30) * 2.2);
     }
   }
   meshStep = document.getElementById('quality').value === 'high' ? 3 : 2;
@@ -1610,8 +1634,11 @@ void main(){
   }
   col *= 0.90 + fine * 0.20;
   if(uBeach > 0.5){
-    vec3 beachSand = mix(vec3(0.70, 0.66, 0.58), vec3(0.80, 0.76, 0.67), detail);
-    beachSand *= 0.92 + fine * 0.16;
+    vec3 beachSand = mix(vec3(0.68, 0.64, 0.56), vec3(0.82, 0.78, 0.69), detail);
+    beachSand *= 0.90 + fine * 0.20;
+    float wetBand = smoothstep(0.42, 0.02, vTerr);
+    beachSand *= 1.0 - 0.34 * wetBand;
+    beachSand = mix(beachSand, vec3(0.52, 0.55, 0.55), wetBand * 0.35);
     col = mix(beachSand, vec3(0.30, 0.29, 0.28), smoothstep(0.10, 0.34, slope));
     col = mix(col, vec3(0.42, 0.45, 0.44), smoothstep(-0.55, -0.15, vTerr) * (1.0 - smoothstep(0.10, 0.34, slope)) * 0.55);
   }
@@ -1630,7 +1657,7 @@ void main(){
     vec3 hv2 = normalize(viewDir + uSunDir);
     float sheen = pow(max(dot(n, hv2), 0.0), 60.0);
     float wetZone = wetVal * smoothstep(0.45, 0.05, vTerr);
-    col += vec3(0.55, 0.65, 0.78) * wetZone * 0.35;
+    col += vec3(0.55, 0.65, 0.78) * wetZone * 0.55;
     col += vec3(1.0, 0.97, 0.90) * sheen * wetZone * 0.8;
   }
   gl_FragColor = vec4(applyFog(col, dist), 1.0);
@@ -1937,6 +1964,73 @@ function buildTreeGeometry() {
   return new Float32Array(arr);
 }
 
+function buildBeachItemsGeometry() {
+  const arr = [];
+  if (preset !== 'beach') return new Float32Array(arr);
+  const groundY = (gx, gy) => sim.terrain[clamp(gy | 0, 0, sim.h - 1) * sim.w + clamp(gx | 0, 0, sim.w - 1)] * HEIGHT_SCALE;
+  const items = [];
+  // Deterministic scatter on the sand (u across shore, v along beach).
+  for (let k = 0; k < 46; k++) {
+    const u = 0.52 + hash2(k, 7, 91) * 0.38;
+    const v = 0.06 + hash2(k, 13, 92) * 0.88;
+    items.push({ u, v, kind: k % 5, rot: hash2(k, 3, 93) * 6.28, s: 0.7 + hash2(k, 5, 94) * 0.9 });
+  }
+  // One hero shell near the camera, like the reference.
+  items.push({ u: 0.74, v: 0.52, kind: 0, rot: 0.6, s: 1.9 });
+  items.push({ u: 0.68, v: 0.38, kind: 1, rot: 1.2, s: 1.6 });
+  for (const it of items) {
+    const gx = it.u * sim.w, gy = it.v * sim.h;
+    const wx = gx - sim.w / 2, wz = gy - sim.h / 2;
+    const y = groundY(gx, gy) + 0.06;
+    const s = it.s, ca = Math.cos(it.rot), sa = Math.sin(it.rot);
+    const P = (lx, ly, lz) => [wx + (lx * ca - lz * sa) * s, y + ly * s, wz + (lx * sa + lz * ca) * s];
+    if (it.kind === 0) {
+      // Shell: pale fan with ridges.
+      const col = [0.94, 0.86, 0.72], col2 = [0.88, 0.74, 0.60];
+      const seg = 9;
+      for (let k = 0; k < seg; k++) {
+        const a0 = -1.15 + k / seg * 2.3, a1 = -1.15 + (k + 1) / seg * 2.3;
+        pushTri(arr, P(0, 0.10, 0), P(Math.sin(a0) * 0.85, 0.02 + (k % 2) * 0.10, Math.cos(a0) * 0.85),
+                P(Math.sin(a1) * 0.85, 0.02 + ((k + 1) % 2) * 0.10, Math.cos(a1) * 0.85),
+                k % 2 ? col : col2);
+      }
+    } else if (it.kind === 1) {
+      // Starfish: five orange arms.
+      const col = [0.92, 0.52, 0.24];
+      for (let k = 0; k < 5; k++) {
+        const a = k / 5 * Math.PI * 2;
+        const dx = Math.cos(a), dz = Math.sin(a);
+        const px = -dz * 0.22, pz = dx * 0.22;
+        pushPolyGL(arr, [P(px, 0.05, pz), P(dx * 0.95, 0.02, dz * 0.95), P(-px, 0.05, -pz), P(0, 0.22, 0)], col);
+      }
+    } else if (it.kind === 2) {
+      // Pebbles: small grey stones.
+      const col = [0.52, 0.53, 0.54];
+      pushBoxGL(arr, wx, y + 0.14 * s, wz, 0.85 * s, 0.30 * s, 0.65 * s, col, [0.62, 0.63, 0.64]);
+    } else if (it.kind === 3) {
+      // Seaweed: dark green strands lying on the sand.
+      const col = [0.16, 0.38, 0.20];
+      for (let k = 0; k < 3; k++) {
+        const off = (k - 1) * 0.28;
+        pushPolyGL(arr, [P(off, 0.04, -0.9), P(off + 0.22, 0.04, -0.9), P(off + 0.45, 0.04, 0.9), P(off + 0.20, 0.04, 0.9)], col);
+      }
+    } else {
+      // Crab: red body, claws and legs.
+      const col = [0.80, 0.30, 0.20];
+      pushBoxGL(arr, wx, y + 0.20 * s, wz, 0.95 * s, 0.34 * s, 0.70 * s, col, [0.88, 0.38, 0.26]);
+      for (const side of [-1, 1]) {
+        const c = P(side * 0.62, 0.16, 0.52);
+        pushBoxGL(arr, c[0], c[1], c[2], 0.42 * s, 0.26 * s, 0.42 * s, col, col);
+        for (let leg = 0; leg < 3; leg++) {
+          const l = P(side * 0.72, 0.08, 0.25 - leg * 0.30);
+          pushBoxGL(arr, l[0], l[1], l[2], 0.55 * s, 0.10 * s, 0.14 * s, col, col);
+        }
+      }
+    }
+  }
+  return new Float32Array(arr);
+}
+
 function initGL() {
   if (glState.ready || glState.failed) return glState.ready;
   try {
@@ -2027,8 +2121,11 @@ function rebuildGLScene() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, glState.dataD);
 
   const treeGeo = buildTreeGeometry();
-  glState.treeBuf = glBuffer(treeGeo);
-  glState.treeCount = treeGeo.length / 10;
+  const itemGeo = buildBeachItemsGeometry();
+  const objGeo = new Float32Array(treeGeo.length + itemGeo.length);
+  objGeo.set(treeGeo); objGeo.set(itemGeo, treeGeo.length);
+  glState.treeBuf = glBuffer(objGeo);
+  glState.treeCount = objGeo.length / 10;
   glState.gridW = w;
   glState.gridH = h;
   glState.needsRebuild = false;
