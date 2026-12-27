@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AquaFlux CPU 3D v4 — Water Simulation (No GPU)</title>
+<title>AquaFlux Ultra v5 — Real 3D Water Simulation</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; height: 100dvh; }
@@ -38,11 +38,12 @@
   .slider { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #b9d9ee; }
   .slider input[type=range] { width: 90px; accent-color: #38d6f5; }
   main { flex: 1; position: relative; min-height: 42dvh; }
-  #view {
+  #view, #glview {
     position: absolute; inset: 0; width: 100%; height: 100%;
     display: block; touch-action: none; cursor: crosshair;
     background: #0a2e4a;
   }
+  #glview { display: none; }
   #hint {
     position: absolute; left: 12px; bottom: 10px; pointer-events: none;
     background: rgba(4,18,30,.72); border: 1px solid rgba(56,214,245,.35);
@@ -70,15 +71,16 @@
 </head>
 <body>
 <header>
-  <h1>AquaFlux <span>CPU 3D v4</span></h1>
-  <div class="sub">3D shallow-water simulation — the same core math as Fluid Flux, running on CPU only. No GPU needed.</div>
+  <h1>AquaFlux <span>Ultra v5</span></h1>
+  <div class="sub">Real 3D shallow-water simulation — same core math as Fluid Flux. Ultra view uses your GPU for smooth water; CPU 3D and Map views need no GPU.</div>
   <div id="stats">loading water…</div>
 </header>
 
 <div id="toolbar">
   <div class="group" id="viewmode">
     <span class="glabel">View</span>
-    <button data-view="3d" class="active">3D View</button>
+    <button data-view="ultra" class="active">Ultra 3D</button>
+    <button data-view="3d">CPU 3D</button>
     <button data-view="2d">Map 2D</button>
   </div>
   <div class="group" id="presets">
@@ -119,6 +121,7 @@
 
 <main>
   <canvas id="view"></canvas>
+  <canvas id="glview"></canvas>
   <div id="errbox" style="display:none;position:absolute;inset:auto 12px 52px 12px;background:#5c1616;color:#ffe1e1;border:1px solid #ff8a8a;padding:10px 14px;border-radius:10px;font-size:13px;z-index:5"></div>
   <script>
     window.addEventListener('error', function (e) {
@@ -126,9 +129,9 @@
       if (b) { b.style.display = 'block'; b.textContent = 'Something stopped the water: ' + (e.message || 'unknown error') + '. Please screenshot this and send it.'; }
     });
   </script>
-  <div id="hint">Drag to move the camera. Pinch or scroll to zoom. Splash and Boat tools work in 3D too.</div>
+  <div id="hint">Ultra 3D is on. Drag to move the camera, pinch to zoom. Splash and Boat tools work here too.</div>
 </main>
-<footer>3D water on CPU: shallow-water physics (pipe model, after Matthias Müller) plus a CPU 3D renderer — no GPU used. Honest limit: exact Unreal Fluid Flux quality needs a GPU; this is the closest real-time 3D a CPU can do, with real waves, foam, wet sand and floods.</footer>
+<footer>Ultra 3D draws smooth per-pixel water with your GPU, like Fluid Flux. CPU 3D and Map 2D need no GPU. Physics is shallow-water simulation (pipe model, after Matthias Müller) in every view.</footer>
 
 <script>
 'use strict';
@@ -967,6 +970,7 @@ function reset(newPreset) {
     }
   }
   meshStep = document.getElementById('quality').value === 'high' ? 3 : 2;
+  if (typeof glState !== 'undefined') glState.needsRebuild = true;
   document.getElementById('damBtn').style.display = preset === 'flood' ? '' : 'none';
   hintEl.textContent = HINTS[preset];
   if (preset === 'lake' && settings.rain < 0.1) {
@@ -977,9 +981,12 @@ function reset(newPreset) {
 
 function resize() {
   const main = canvas.parentElement;
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  canvas.width = Math.max(320, Math.floor(main.clientWidth * dpr));
-  canvas.height = Math.max(240, Math.floor(main.clientHeight * dpr));
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.6);
+  const wpx = Math.max(320, Math.floor(main.clientWidth * dpr));
+  const hpx = Math.max(240, Math.floor(main.clientHeight * dpr));
+  canvas.width = wpx; canvas.height = hpx;
+  const glc = document.getElementById('glview');
+  if (glc) { glc.width = wpx; glc.height = hpx; }
 }
 window.addEventListener('resize', resize);
 
@@ -1207,7 +1214,7 @@ function updateObjects(dt) {
 
 
 /* ---------- 3D view (CPU software renderer) ---------- */
-let viewMode = '3d';
+let viewMode = 'ultra';
 const camState = { yaw: 0.65, pitch: 0.52, distFactor: 1 };
 let lastCam = null, lastQuadCount = 0, meshStep = 2, lastStepChange = 0;
 const colorCache = new Map();
@@ -1230,12 +1237,13 @@ function fillStyleFor(q) {
   return v;
 }
 
-function currentCamera() {
-  const aspect = canvas.width / Math.max(1, canvas.height);
+function currentCameraFor(cv) {
+  const aspect = cv.width / Math.max(1, cv.height);
   let dist = sim.w * 0.84 * camState.distFactor;
   if (aspect < 1) dist /= Math.pow(aspect, 0.55); // fit width on portrait phones
-  return makeCamera(camState.yaw, camState.pitch, dist, canvas.width, canvas.height);
+  return makeCamera(camState.yaw, camState.pitch, dist, cv.width, cv.height);
 }
+function currentCamera() { return currentCameraFor(canvas); }
 
 function render3D() {
   const W = canvas.width, H = canvas.height;
@@ -1343,8 +1351,778 @@ function render3D() {
 }
 
 function render() {
-  if (viewMode === '3d') render3D();
+  if (viewMode === 'ultra') renderGL();
+  else if (viewMode === '3d') render3D();
   else render2D();
+}
+function setViewMode(mode) {
+  viewMode = mode;
+  document.querySelectorAll('#viewmode button').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === mode);
+  });
+  glCanvas.style.display = mode === 'ultra' ? 'block' : 'none';
+  canvas.style.display = mode === 'ultra' ? 'none' : 'block';
+}
+
+
+/* ---------- Ultra 3D (GPU / WebGL) ----------
+   Smooth per-pixel water and terrain, Fluid-Flux style:
+   fresnel sky reflection, sun glint, animated foam, caustics,
+   procedural terrain, sky with sun and clouds.
+   Falls back to CPU 3D automatically if WebGL is unavailable. */
+const glCanvas = document.getElementById('glview');
+let gl = null;
+const glState = {
+  ready: false, failed: false, needsRebuild: true,
+  prog: {}, texH: null, texD: null,
+  meshBuf: null, indexBuf: null, indexCount: 0, indexType: 0,
+  gridW: 0, gridH: 0, treeBuf: null, treeCount: 0,
+  boatBuf: null, boatCount: 0, crateBuf: null, crateCount: 0,
+  planeBuf: null, skyBuf: null, pointBuf: null,
+  dataH: null, dataD: null
+};
+
+const NOISE_GLSL = `
+float hash21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p){
+  vec2 i = floor(p); vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float fbm(vec2 p){
+  float v = 0.0; float a = 0.55;
+  for(int i = 0; i < 4; i++){ v += a * vnoise(p); p = p * 2.03 + vec2(17.3, 9.1); a *= 0.5; }
+  return v;
+}
+vec3 perturbNormal(vec3 n, vec2 p, float t){
+  vec2 g = vec2(0.0);
+  g += vec2(cos(p.x * 0.55 + t * 1.7), cos(p.y * 0.48 - t * 1.3)) * 0.055;
+  g += vec2(cos((p.x + p.y) * 0.95 - t * 2.3), cos((p.x - p.y) * 0.85 + t * 1.9)) * 0.035;
+  g += vec2(vnoise(p * 0.55 + vec2(t * 0.22, t * 0.13)) - 0.5,
+            vnoise(p * 0.55 + vec2(7.3 - t * 0.17, 3.1 + t * 0.20)) - 0.5) * 0.24;
+  g += vec2(vnoise(p * 1.70 + vec2(-t * 0.35, t * 0.28)) - 0.5,
+            vnoise(p * 1.70 + vec2(3.7 + t * 0.30, -t * 0.24)) - 0.5) * 0.11;
+  return normalize(n + vec3(g.x, 0.0, g.y));
+}
+`;
+
+const MESH_VS = `
+attribute vec2 aGrid;
+uniform sampler2D uTexH;
+uniform sampler2D uTexD;
+uniform vec2 uGridSize;
+uniform float uPass;
+uniform float uHeightScale;
+uniform mat4 uMVP;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec2 vUv;
+varying float vSurf;
+varying float vTerr;
+varying float vDepth;
+float decodeH(vec2 c){ return (c.x * 65280.0 + c.y * 255.0) / 65535.0 * 6.0 - 2.5; }
+vec2 heights(vec2 uv){
+  vec4 t = texture2D(uTexH, uv);
+  return vec2(decodeH(t.rg), decodeH(t.ba));
+}
+float pickH(vec2 hh){ return uPass < 0.5 ? hh.y : hh.x; }
+void main(){
+  vec2 uv = aGrid / (uGridSize - 1.0);
+  vUv = uv;
+  vec2 tx = vec2(1.0 / uGridSize.x, 0.0);
+  vec2 ty = vec2(0.0, 1.0 / uGridSize.y);
+  vec2 hc = heights(uv);
+  vSurf = hc.x;
+  vTerr = hc.y;
+  float h = pickH(hc);
+  float hx1 = pickH(heights(uv + tx));
+  float hx0 = pickH(heights(uv - tx));
+  float hz1 = pickH(heights(uv + ty));
+  float hz0 = pickH(heights(uv - ty));
+  vNormal = normalize(vec3(-(hx1 - hx0) * uHeightScale * 0.5, 1.0,
+                           -(hz1 - hz0) * uHeightScale * 0.5));
+  vec3 world = vec3(aGrid.x - uGridSize.x * 0.5, h * uHeightScale,
+                    aGrid.y - uGridSize.y * 0.5);
+  vWorld = world;
+  vDepth = texture2D(uTexD, uv).r * 2.5;
+  gl_Position = uMVP * vec4(world, 1.0);
+}
+`;
+
+const MESH_FS = `
+precision mediump float;
+uniform float uPass;
+uniform float uTime;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform sampler2D uTexD;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec2 vUv;
+varying float vSurf;
+varying float vTerr;
+varying float vDepth;
+${NOISE_GLSL}
+vec3 applyFog(vec3 col, float dist){
+  float f = 1.0 - exp(-dist * 0.00135);
+  return mix(col, vec3(0.78, 0.87, 0.95), clamp(f, 0.0, 0.82));
+}
+void main(){
+  vec3 viewDir = normalize(uCamPos - vWorld);
+  float dist = length(uCamPos - vWorld);
+  vec4 data = texture2D(uTexD, vUv);
+  float foamVal = data.g;
+  float wetVal = data.b;
+
+  if(uPass > 0.5){
+    /* ---------- water surface ---------- */
+    if(vDepth < 0.012) discard;
+    vec3 n = perturbNormal(normalize(vNormal), vWorld.xz, uTime);
+    float absorb = 1.0 - exp(-vDepth * 1.55);
+    vec3 shallowCol = vec3(0.16, 0.72, 0.68);
+    vec3 midCol = vec3(0.03, 0.42, 0.68);
+    vec3 deepCol = vec3(0.012, 0.20, 0.46);
+    vec3 col = absorb < 0.5 ? mix(shallowCol, midCol, absorb * 2.0)
+                            : mix(midCol, deepCol, (absorb - 0.5) * 2.0);
+    float ndv = max(dot(n, viewDir), 0.0);
+    float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+    vec3 skyRef = mix(vec3(0.45, 0.68, 0.90), vec3(0.82, 0.92, 1.0), pow(1.0 - ndv, 2.0));
+    col = mix(col, skyRef, clamp(fres * 1.35, 0.0, 0.88));
+    vec3 hv = normalize(viewDir + uSunDir);
+    float ndh = max(dot(n, hv), 0.0);
+    col += vec3(1.0, 0.96, 0.86) * (pow(ndh, 260.0) * 1.6 + pow(ndh, 42.0) * 0.20);
+    float foamN = fbm(vWorld.xz * 0.85 + vec2(uTime * 0.14, -uTime * 0.10));
+    float foamMask = smoothstep(0.52, 0.88, foamVal * 0.80 + foamN * 0.48);
+    float edge = smoothstep(0.30, 0.035, vDepth);
+    float stripes = 0.5 + 0.5 * sin(vDepth * 58.0 - uTime * 2.7 + foamN * 7.0);
+    float shoreFoam = edge * smoothstep(0.52, 0.92, stripes) * 0.85;
+    float foam = clamp(foamMask + shoreFoam, 0.0, 1.0);
+    col = mix(col, vec3(0.97, 0.99, 1.0), foam * 0.92);
+    float alpha = clamp(mix(0.52, 0.965, absorb) + foam * 0.35, 0.0, 0.98);
+    alpha *= smoothstep(0.012, 0.075, vDepth);
+    gl_FragColor = vec4(applyFog(col, dist), alpha);
+    return;
+  }
+
+  /* ---------- terrain ---------- */
+  vec3 n = normalize(vNormal);
+  float slope = 1.0 - n.y;
+  float detail = fbm(vWorld.xz * 0.55);
+  float fine = vnoise(vWorld.xz * 3.1);
+  vec3 sand = vec3(0.92, 0.81, 0.59);
+  vec3 grassA = vec3(0.20, 0.48, 0.20);
+  vec3 grassB = vec3(0.38, 0.62, 0.24);
+  vec3 dry = vec3(0.55, 0.58, 0.30);
+  vec3 rock = vec3(0.48, 0.46, 0.44);
+  vec3 col = mix(grassA, grassB, detail);
+  col = mix(col, dry, smoothstep(0.85, 1.65, vTerr) * 0.75);
+  col = mix(sand, col, smoothstep(0.05, 0.30, vTerr));
+  col = mix(vec3(0.55, 0.62, 0.52), col, smoothstep(-0.75, -0.05, vTerr));
+  col = mix(col, rock, smoothstep(0.16, 0.42, slope));
+  col = mix(col, vec3(0.94, 0.96, 0.99), smoothstep(2.05, 2.55, vTerr) * (1.0 - smoothstep(0.25, 0.55, slope)));
+  if(data.a > 0.75){
+    col = mix(vec3(0.62, 0.50, 0.42), vec3(0.72, 0.58, 0.47), detail); /* roofs */
+  } else if(data.a > 0.25){
+    col = mix(vec3(0.50, 0.52, 0.48), vec3(0.36, 0.50, 0.29), step(0.72, hash21(floor(vWorld.xz / 7.0))));
+  }
+  col *= 0.90 + fine * 0.20;
+  if(vDepth < 0.04 && wetVal > 0.03 && vTerr < 0.35) col *= 1.0 - 0.36 * wetVal;
+  float diff = max(dot(n, uSunDir), 0.0);
+  vec3 ambient = mix(vec3(0.30, 0.34, 0.30), vec3(0.42, 0.52, 0.66), n.y * 0.5 + 0.5);
+  col *= ambient + vec3(1.05, 0.98, 0.86) * diff * 0.95;
+  if(vDepth > 0.03){
+    float ca = vnoise(vWorld.xz * 1.35 + vec2(uTime * 0.55, uTime * 0.38));
+    float cb = vnoise(vWorld.xz * 1.35 - vec2(uTime * 0.42, -uTime * 0.50) + 4.7);
+    float caustic = pow(clamp(ca * cb * 2.6, 0.0, 1.0), 3.0);
+    col += vec3(0.35, 0.55, 0.55) * caustic * exp(-vDepth * 1.1) * 0.55;
+  }
+  gl_FragColor = vec4(applyFog(col, dist), 1.0);
+}
+`;
+
+const SKY_VS = `
+attribute vec2 aClip;
+uniform vec3 uForward;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform float uTanHalf;
+uniform float uAspect;
+varying vec3 vDir;
+void main(){
+  vDir = normalize(uForward + uRight * aClip.x * uTanHalf * uAspect + uUp * aClip.y * uTanHalf);
+  gl_Position = vec4(aClip, 0.999, 1.0);
+}
+`;
+const SKY_FS = `
+precision mediump float;
+uniform float uTime;
+uniform vec3 uSunDir;
+varying vec3 vDir;
+${NOISE_GLSL}
+void main(){
+  vec3 dir = normalize(vDir);
+  float h = clamp(dir.y, -0.12, 1.0);
+  vec3 col = mix(vec3(0.90, 0.95, 1.0), vec3(0.30, 0.58, 0.90), pow(clamp(h, 0.0, 1.0), 0.62));
+  col = mix(vec3(0.80, 0.88, 0.96), col, smoothstep(-0.10, 0.06, dir.y));
+  float sunDot = max(dot(dir, uSunDir), 0.0);
+  col += vec3(1.0, 0.94, 0.78) * (pow(sunDot, 720.0) * 1.8 + pow(sunDot, 90.0) * 0.38 + pow(sunDot, 7.0) * 0.10);
+  if(dir.y > 0.015){
+    vec2 cuv = dir.xz / (dir.y + 0.14) * 1.15 + vec2(uTime * 0.008, uTime * 0.003);
+    float cl = fbm(cuv);
+    float cloud = smoothstep(0.54, 0.78, cl) * smoothstep(0.015, 0.16, dir.y);
+    vec3 cloudCol = mix(vec3(0.86, 0.90, 0.96), vec3(1.02, 1.0, 0.97), pow(sunDot, 3.0));
+    col = mix(col, cloudCol, cloud * 0.82);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const PLANE_VS = `
+attribute vec2 aXZ;
+uniform mat4 uMVP;
+uniform float uPlaneY;
+uniform float uPlaneSize;
+varying vec3 vWorld;
+void main(){
+  vec3 world = vec3(aXZ.x * uPlaneSize, uPlaneY, aXZ.y * uPlaneSize);
+  vWorld = world;
+  gl_Position = uMVP * vec4(world, 1.0);
+}
+`;
+const PLANE_FS = `
+precision mediump float;
+uniform float uTime;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uSea;
+varying vec3 vWorld;
+${NOISE_GLSL}
+void main(){
+  float dist = length(uCamPos - vWorld);
+  vec3 col;
+  if(uSea > 0.5){
+    vec3 viewDir = normalize(uCamPos - vWorld);
+    vec3 n = perturbNormal(vec3(0.0, 1.0, 0.0), vWorld.xz, uTime);
+    float ndv = max(dot(n, viewDir), 0.0);
+    float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+    col = mix(vec3(0.015, 0.24, 0.50), vec3(0.62, 0.80, 0.95), clamp(fres * 1.4, 0.0, 0.9));
+    vec3 hv = normalize(viewDir + uSunDir);
+    col += vec3(1.0, 0.96, 0.86) * pow(max(dot(n, hv), 0.0), 220.0) * 1.5;
+  } else {
+    float detail = fbm(vWorld.xz * 0.08);
+    col = mix(vec3(0.22, 0.42, 0.20), vec3(0.38, 0.55, 0.26), detail);
+    col *= 0.72;
+  }
+  float f = 1.0 - exp(-dist * 0.00135);
+  col = mix(col, vec3(0.78, 0.87, 0.95), clamp(f, 0.0, 0.92));
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const OBJ_VS = `
+attribute vec3 aPos;
+attribute vec3 aNormal;
+attribute vec3 aColor;
+attribute float aSway;
+uniform mat4 uMVP;
+uniform mat4 uModel;
+uniform float uTime;
+uniform float uSwayOn;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec3 vColor;
+void main(){
+  vec4 world = uModel * vec4(aPos, 1.0);
+  if(uSwayOn > 0.5){
+    world.x += sin(uTime * 1.35 + world.x * 0.16 + world.z * 0.11) * aSway * 0.16;
+    world.z += cos(uTime * 1.10 + world.z * 0.13) * aSway * 0.10;
+  }
+  vWorld = world.xyz;
+  vNormal = normalize(mat3(uModel) * aNormal);
+  vColor = aColor;
+  gl_Position = uMVP * world;
+}
+`;
+const OBJ_FS = `
+precision mediump float;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec3 vColor;
+void main(){
+  vec3 n = normalize(vNormal);
+  float diff = max(dot(n, uSunDir), 0.0);
+  vec3 ambient = mix(vec3(0.32, 0.36, 0.32), vec3(0.44, 0.54, 0.68), n.y * 0.5 + 0.5);
+  vec3 col = vColor * (ambient + vec3(1.05, 0.98, 0.86) * diff * 0.95);
+  float dist = length(uCamPos - vWorld);
+  float f = 1.0 - exp(-dist * 0.00135);
+  col = mix(col, vec3(0.78, 0.87, 0.95), clamp(f, 0.0, 0.82));
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+const POINT_VS = `
+attribute vec3 aPos;
+attribute float aSize;
+attribute float aAlpha;
+uniform mat4 uMVP;
+uniform float uPixelScale;
+varying float vAlpha;
+void main(){
+  vec4 mv = uMVP * vec4(aPos, 1.0);
+  gl_Position = mv;
+  gl_PointSize = clamp(aSize * uPixelScale / max(1.0, mv.w), 1.0, 26.0);
+  vAlpha = aAlpha;
+}
+`;
+const POINT_FS = `
+precision mediump float;
+varying float vAlpha;
+void main(){
+  vec2 d = gl_PointCoord - 0.5;
+  float a = smoothstep(0.5, 0.08, length(d)) * vAlpha;
+  if(a < 0.01) discard;
+  gl_FragColor = vec4(0.96, 0.99, 1.0, a);
+}
+`;
+
+function glCompile(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error('Shader: ' + gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+function glProgram(vsSrc, fsSrc) {
+  const p = gl.createProgram();
+  gl.attachShader(p, glCompile(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, glCompile(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error('Program: ' + gl.getProgramInfoLog(p));
+  }
+  const attribs = {}, uniforms = {};
+  const na = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES);
+  for (let i = 0; i < na; i++) {
+    const info = gl.getActiveAttrib(p, i);
+    attribs[info.name] = gl.getAttribLocation(p, info.name);
+  }
+  const nu = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < nu; i++) {
+    const info = gl.getActiveUniform(p, i);
+    uniforms[info.name] = gl.getUniformLocation(p, info.name);
+  }
+  return { p, attribs, uniforms };
+}
+function glBuffer(data, usage) {
+  const b = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+  return b;
+}
+
+/* Small matrix helpers (column-major). */
+function mat4Perspective(tanHalf, aspect, near, far) {
+  const f = 1 / tanHalf;
+  const nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0
+  ]);
+}
+function mat4View(cam) {
+  const r = cam.right, u = cam.up, f = cam.forward, p = cam.pos;
+  return new Float32Array([
+    r[0], u[0], -f[0], 0,
+    r[1], u[1], -f[1], 0,
+    r[2], u[2], -f[2], 0,
+    -(r[0] * p[0] + r[1] * p[1] + r[2] * p[2]),
+    -(u[0] * p[0] + u[1] * p[1] + u[2] * p[2]),
+    (f[0] * p[0] + f[1] * p[1] + f[2] * p[2]), 1
+  ]);
+}
+function mat4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      o[c * 4 + r] =
+        a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] +
+        a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+  }
+  return o;
+}
+function mat4Model(x, y, z, rotY, scale) {
+  const c = Math.cos(rotY) * scale, s = Math.sin(rotY) * scale;
+  return new Float32Array([
+    c, 0, -s, 0,
+    0, scale, 0, 0,
+    s, 0, c, 0,
+    x, y, z, 1
+  ]);
+}
+const MAT4_IDENTITY = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+
+/* Geometry builders: pos3 + normal3 + color3 + sway1 per vertex. */
+function pushTri(arr, a, b, c, col, sway) {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+  nx /= l; ny /= l; nz /= l;
+  for (const p of [a, b, c]) {
+    arr.push(p[0], p[1], p[2], nx, ny, nz, col[0], col[1], col[2], sway || 0);
+  }
+}
+function pushPolyGL(arr, pts, col, sway) {
+  for (let i = 1; i + 1 < pts.length; i++) pushTri(arr, pts[0], pts[i], pts[i + 1], col, sway);
+}
+function pushBoxGL(arr, cx, cy, cz, sx, sy, sz, colSide, colTop) {
+  const x0 = cx - sx / 2, x1 = cx + sx / 2;
+  const y0 = cy - sy / 2, y1 = cy + sy / 2;
+  const z0 = cz - sz / 2, z1 = cz + sz / 2;
+  pushPolyGL(arr, [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]], colSide);
+  pushPolyGL(arr, [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]], colSide);
+  pushPolyGL(arr, [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], colSide);
+  pushPolyGL(arr, [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]], colSide);
+  pushPolyGL(arr, [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]], colTop);
+  pushPolyGL(arr, [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]], colSide);
+}
+function buildBoatGeometry() {
+  const arr = [];
+  const L = 5.3, W = 2.05, H = 1.3;
+  const red = [0.78, 0.24, 0.18], redD = [0.66, 0.19, 0.14], white = [0.96, 0.97, 0.98];
+  pushPolyGL(arr, [[L,0.15,0],[0.6,0,-W*0.8],[-L*0.85,0,-W*0.7],[-L*0.85,H,-W*0.85],[0.6,H,-W],[L,H,0]], red);
+  pushPolyGL(arr, [[L,H,0],[0.6,H,W],[-L*0.85,H,W*0.85],[-L*0.85,0,W*0.7],[0.6,0,W*0.8],[L*0.8,0.15,0]], red);
+  pushPolyGL(arr, [[-L*0.85,0,W*0.7],[-L*0.85,0,-W*0.7],[-L*0.85,H,-W*0.85],[-L*0.85,H,W*0.85]], redD);
+  pushPolyGL(arr, [[L,H,0],[0.6,H,-W],[-L*0.85,H,-W*0.85],[-L*0.85,H,W*0.85],[0.6,H,W]], white);
+  pushBoxGL(arr, -0.38, H + 0.78, 0, 3.05, 1.55, 2.5, [0.17, 0.43, 0.66], [0.92, 0.95, 0.97]);
+  pushBoxGL(arr, 0.55, H + 1.05, 0, 0.9, 0.62, 2.1, [0.62, 0.85, 0.96], [0.62, 0.85, 0.96]);
+  pushBoxGL(arr, 2.2, H + 1.7, 0, 0.18, 3.4, 0.18, [0.35, 0.27, 0.19], [0.35, 0.27, 0.19]);
+  return new Float32Array(arr);
+}
+function buildCrateGeometry() {
+  const arr = [];
+  pushBoxGL(arr, 0, 0.58, 0, 2.7, 1.15, 2.7, [0.62, 0.43, 0.23], [0.72, 0.52, 0.29]);
+  return new Float32Array(arr);
+}
+function buildTreeGeometry() {
+  const arr = [];
+  for (const tr of trees) {
+    const wx = tr.x - sim.w / 2, wz = tr.y - sim.h / 2;
+    const gy = sim.terrain[clamp(tr.y | 0, 0, sim.h - 1) * sim.w + clamp(tr.x | 0, 0, sim.w - 1)] * HEIGHT_SCALE;
+    const s = tr.s;
+    // Trunk.
+    pushBoxGL(arr, wx, gy + 0.55 * s, wz, 0.42 * s, 1.1 * s, 0.42 * s,
+      [0.36, 0.25, 0.16], [0.36, 0.25, 0.16]);
+    // Two cone tiers.
+    const tiers = [
+      { y0: gy + 0.8 * s, y1: gy + 3.9 * s, r: 1.55 * s, col: [0.10, 0.34, 0.15] },
+      { y0: gy + 2.5 * s, y1: gy + 5.1 * s, r: 1.05 * s, col: [0.14, 0.44, 0.19] }
+    ];
+    for (const tier of tiers) {
+      const seg = 7;
+      for (let k = 0; k < seg; k++) {
+        const a0 = k / seg * Math.PI * 2, a1 = (k + 1) / seg * Math.PI * 2;
+        const sway = 0.35 + 0.65 * (tier.y1 - gy) / (5.1 * s);
+        pushTri(arr,
+          [wx + Math.cos(a0) * tier.r, tier.y0, wz + Math.sin(a0) * tier.r],
+          [wx + Math.cos(a1) * tier.r, tier.y0, wz + Math.sin(a1) * tier.r],
+          [wx, tier.y1, wz], tier.col, sway);
+      }
+    }
+  }
+  return new Float32Array(arr);
+}
+
+function initGL() {
+  if (glState.ready || glState.failed) return glState.ready;
+  try {
+    gl = glCanvas.getContext('webgl', {
+      antialias: true, alpha: false, preserveDrawingBuffer: true,
+      powerPreference: 'high-performance'
+    }) || glCanvas.getContext('experimental-webgl');
+    if (!gl) throw new Error('WebGL not available');
+    if (!(gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) > 0)) {
+      throw new Error('Vertex texture fetch not available');
+    }
+    glState.uintIndex = !!gl.getExtension('OES_element_index_uint');
+    glState.prog.mesh = glProgram(MESH_VS, MESH_FS);
+    glState.prog.sky = glProgram(SKY_VS, SKY_FS);
+    glState.prog.plane = glProgram(PLANE_VS, PLANE_FS);
+    glState.prog.obj = glProgram(OBJ_VS, OBJ_FS);
+    glState.prog.point = glProgram(POINT_VS, POINT_FS);
+
+    const mkTex = (filter) => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    glState.texH = mkTex(gl.NEAREST);
+    glState.texD = mkTex(gl.LINEAR);
+    glState.skyBuf = glBuffer(new Float32Array([-1,-1, 3,-1, -1,3]));
+    glState.planeBuf = glBuffer(new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]));
+    const boatGeo = buildBoatGeometry();
+    glState.boatBuf = glBuffer(boatGeo);
+    glState.boatCount = boatGeo.length / 10;
+    const crateGeo = buildCrateGeometry();
+    glState.crateBuf = glBuffer(crateGeo);
+    glState.crateCount = crateGeo.length / 10;
+    glState.pointBuf = gl.createBuffer();
+    glState.ready = true;
+    glState.needsRebuild = true;
+    return true;
+  } catch (err) {
+    glState.failed = true;
+    if (window.console) console.warn('Ultra 3D unavailable:', err && err.message);
+    return false;
+  }
+}
+
+function rebuildGLScene() {
+  const w = sim.w, h = sim.h;
+  const step = glState.uintIndex ? 1 : 2;
+  const xs = [], ys = [];
+  for (let x = 0; x < w; x += step) xs.push(x);
+  if (xs[xs.length - 1] !== w - 1) xs.push(w - 1);
+  for (let y = 0; y < h; y += step) ys.push(y);
+  if (ys[ys.length - 1] !== h - 1) ys.push(h - 1);
+  const mw = xs.length, mh = ys.length;
+  const pos = new Float32Array(mw * mh * 2);
+  let p = 0;
+  for (let j = 0; j < mh; j++) {
+    for (let i = 0; i < mw; i++) { pos[p++] = xs[i]; pos[p++] = ys[j]; }
+  }
+  const idx = [];
+  for (let j = 0; j < mh - 1; j++) {
+    for (let i = 0; i < mw - 1; i++) {
+      const a = j * mw + i, b = a + 1, c = a + mw, d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  glState.meshBuf = glBuffer(pos);
+  glState.indexBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glState.indexBuf);
+  if (glState.uintIndex) {
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
+    glState.indexType = gl.UNSIGNED_INT;
+  } else {
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+    glState.indexType = gl.UNSIGNED_SHORT;
+  }
+  glState.indexCount = idx.length;
+
+  glState.dataH = new Uint8Array(w * h * 4);
+  glState.dataD = new Uint8Array(w * h * 4);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.bindTexture(gl.TEXTURE_2D, glState.texH);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, glState.dataH);
+  gl.bindTexture(gl.TEXTURE_2D, glState.texD);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, glState.dataD);
+
+  const treeGeo = buildTreeGeometry();
+  glState.treeBuf = glBuffer(treeGeo);
+  glState.treeCount = treeGeo.length / 10;
+  glState.gridW = w;
+  glState.gridH = h;
+  glState.needsRebuild = false;
+}
+
+function updateGLTextures() {
+  const { w, h, terrain, depth, foam, wet, building, town } = sim;
+  const dH = glState.dataH, dD = glState.dataD;
+  for (let i = 0; i < w * h; i++) {
+    const surf = clamp((terrain[i] + depth[i] + 2.5) / 6, 0, 1) * 65535;
+    const terr = clamp((terrain[i] + 2.5) / 6, 0, 1) * 65535;
+    const o = i * 4;
+    dH[o] = surf >> 8; dH[o + 1] = surf & 255;
+    dH[o + 2] = terr >> 8; dH[o + 3] = terr & 255;
+    dD[o] = clamp(depth[i] / 2.5, 0, 1) * 255;
+    dD[o + 1] = clamp(foam[i], 0, 1) * 255;
+    dD[o + 2] = clamp(wet[i], 0, 1) * 255;
+    dD[o + 3] = building[i] ? 255 : (town[i] ? 128 : 0);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, glState.texH);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, dH);
+  gl.bindTexture(gl.TEXTURE_2D, glState.texD);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, dD);
+}
+
+function bindObjAttribs(prog, buf) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const stride = 10 * 4;
+  const set = (name, size, off) => {
+    const loc = prog.attribs[name];
+    if (loc === undefined || loc < 0) return;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off * 4);
+  };
+  set('aPos', 3, 0); set('aNormal', 3, 3); set('aColor', 3, 6); set('aSway', 1, 9);
+}
+
+function renderGL() {
+  if (!initGL()) {
+    setViewMode('3d');
+    hintEl.textContent = 'Ultra GPU view is not available on this device/browser. CPU 3D is on instead.';
+    render3D();
+    return;
+  }
+  if (glState.needsRebuild || glState.gridW !== sim.w || glState.gridH !== sim.h) {
+    rebuildGLScene();
+  }
+  const W = glCanvas.width, H = glCanvas.height;
+  gl.viewport(0, 0, W, H);
+  const cam = currentCameraFor(glCanvas);
+  lastCam = cam;
+  const tanHalf = (H / 2) / cam.f;
+  const proj = mat4Perspective(tanHalf, W / H, 1, 1600);
+  const mvp = mat4Mul(proj, mat4View(cam));
+  updateGLTextures();
+
+  gl.disable(gl.BLEND);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthMask(true);
+  gl.clearColor(0.62, 0.79, 0.94, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  /* Sky */
+  let prog = glState.prog.sky;
+  gl.useProgram(prog.p);
+  gl.depthMask(false);
+  gl.bindBuffer(gl.ARRAY_BUFFER, glState.skyBuf);
+  gl.enableVertexAttribArray(prog.attribs.aClip);
+  gl.vertexAttribPointer(prog.attribs.aClip, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform3fv(prog.uniforms.uForward, cam.forward);
+  gl.uniform3fv(prog.uniforms.uRight, cam.right);
+  gl.uniform3fv(prog.uniforms.uUp, cam.up);
+  gl.uniform1f(prog.uniforms.uTanHalf, tanHalf);
+  gl.uniform1f(prog.uniforms.uAspect, W / H);
+  gl.uniform1f(prog.uniforms.uTime, simTime);
+  gl.uniform3fv(prog.uniforms.uSunDir, SUN_DIR);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.depthMask(true);
+
+  /* Distant sea / ground plane */
+  prog = glState.prog.plane;
+  gl.useProgram(prog.p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, glState.planeBuf);
+  gl.enableVertexAttribArray(prog.attribs.aXZ);
+  gl.vertexAttribPointer(prog.attribs.aXZ, 2, gl.FLOAT, false, 0, 0);
+  const seaScene = preset === 'island' || preset === 'lake';
+  gl.uniformMatrix4fv(prog.uniforms.uMVP, false, mvp);
+  gl.uniform1f(prog.uniforms.uPlaneY, seaScene ? -0.5 : -7);
+  gl.uniform1f(prog.uniforms.uPlaneSize, sim.w * 3.4);
+  gl.uniform1f(prog.uniforms.uTime, simTime);
+  gl.uniform3fv(prog.uniforms.uCamPos, cam.pos);
+  gl.uniform3fv(prog.uniforms.uSunDir, SUN_DIR);
+  gl.uniform1f(prog.uniforms.uSea, seaScene ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+  /* Terrain, then water (same mesh, two passes) */
+  prog = glState.prog.mesh;
+  gl.useProgram(prog.p);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, glState.texH);
+  gl.uniform1i(prog.uniforms.uTexH, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, glState.texD);
+  gl.uniform1i(prog.uniforms.uTexD, 1);
+  gl.bindBuffer(gl.ARRAY_BUFFER, glState.meshBuf);
+  gl.enableVertexAttribArray(prog.attribs.aGrid);
+  gl.vertexAttribPointer(prog.attribs.aGrid, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glState.indexBuf);
+  gl.uniformMatrix4fv(prog.uniforms.uMVP, false, mvp);
+  gl.uniform2f(prog.uniforms.uGridSize, sim.w, sim.h);
+  gl.uniform1f(prog.uniforms.uHeightScale, HEIGHT_SCALE);
+  gl.uniform1f(prog.uniforms.uTime, simTime);
+  gl.uniform3fv(prog.uniforms.uCamPos, cam.pos);
+  gl.uniform3fv(prog.uniforms.uSunDir, SUN_DIR);
+  gl.uniform1f(prog.uniforms.uPass, 0);
+  gl.drawElements(gl.TRIANGLES, glState.indexCount, glState.indexType, 0);
+  lastQuadCount = glState.indexCount / 3;
+
+  /* Trees, boat, crates */
+  prog = glState.prog.obj;
+  gl.useProgram(prog.p);
+  gl.uniformMatrix4fv(prog.uniforms.uMVP, false, mvp);
+  gl.uniform1f(prog.uniforms.uTime, simTime);
+  gl.uniform3fv(prog.uniforms.uCamPos, cam.pos);
+  gl.uniform3fv(prog.uniforms.uSunDir, SUN_DIR);
+  gl.uniformMatrix4fv(prog.uniforms.uModel, false, MAT4_IDENTITY);
+  gl.uniform1f(prog.uniforms.uSwayOn, 1);
+  if (glState.treeCount > 0) {
+    bindObjAttribs(prog, glState.treeBuf);
+    gl.drawArrays(gl.TRIANGLES, 0, glState.treeCount);
+  }
+  gl.uniform1f(prog.uniforms.uSwayOn, 0);
+  if (boat) {
+    const bx = boat.x - sim.w / 2, bz = boat.y - sim.h / 2;
+    const by = sim.surfaceAt(boat.x, boat.y) * HEIGHT_SCALE - 0.25 +
+      Math.sin(simTime * 2.8) * 0.22;
+    gl.uniformMatrix4fv(prog.uniforms.uModel, false,
+      mat4Model(bx, by, bz, -boat.angle, 1));
+    bindObjAttribs(prog, glState.boatBuf);
+    gl.drawArrays(gl.TRIANGLES, 0, glState.boatCount);
+  }
+  for (const crate of crates) {
+    const cx = crate.x - sim.w / 2, cz = crate.y - sim.h / 2;
+    const cy = sim.surfaceAt(crate.x, crate.y) * HEIGHT_SCALE - 0.3;
+    gl.uniformMatrix4fv(prog.uniforms.uModel, false,
+      mat4Model(cx, cy, cz, -crate.angle, 1));
+    bindObjAttribs(prog, glState.crateBuf);
+    gl.drawArrays(gl.TRIANGLES, 0, glState.crateCount);
+  }
+
+  /* Water pass (transparent) */
+  prog = glState.prog.mesh;
+  gl.useProgram(prog.p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, glState.meshBuf);
+  gl.enableVertexAttribArray(prog.attribs.aGrid);
+  gl.vertexAttribPointer(prog.attribs.aGrid, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glState.indexBuf);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  gl.uniform1f(prog.uniforms.uPass, 1);
+  gl.drawElements(gl.TRIANGLES, glState.indexCount, glState.indexType, 0);
+  gl.depthMask(true);
+
+  /* Spray points */
+  if (spray.length) {
+    const data = new Float32Array(spray.length * 5);
+    let p = 0;
+    for (const s of spray) {
+      data[p++] = s.x - sim.w / 2;
+      data[p++] = sim.surfaceAt(s.x, s.y) * HEIGHT_SCALE + s.z * 0.85;
+      data[p++] = s.y - sim.h / 2;
+      data[p++] = s.rain ? 0.55 : s.size * 1.5;
+      data[p++] = s.rain ? 0.5 : clamp(s.life, 0, 1) * 0.92;
+    }
+    prog = glState.prog.point;
+    gl.useProgram(prog.p);
+    gl.bindBuffer(gl.ARRAY_BUFFER, glState.pointBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(prog.attribs.aPos);
+    gl.vertexAttribPointer(prog.attribs.aPos, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(prog.attribs.aSize);
+    gl.vertexAttribPointer(prog.attribs.aSize, 1, gl.FLOAT, false, 20, 12);
+    gl.enableVertexAttribArray(prog.attribs.aAlpha);
+    gl.vertexAttribPointer(prog.attribs.aAlpha, 1, gl.FLOAT, false, 20, 16);
+    gl.uniformMatrix4fv(prog.uniforms.uMVP, false, mvp);
+    gl.uniform1f(prog.uniforms.uPixelScale, H * 0.9);
+    gl.drawArrays(gl.POINTS, 0, spray.length);
+  }
+  gl.disable(gl.BLEND);
 }
 
 /* ---------- Pointer tools ---------- */
@@ -1352,10 +2130,11 @@ let dragging = false, lastApply = 0;
 const activePointers = new Map();
 let pinchDist = 0, lastPointer = null;
 function pointerGrid(e) {
-  const r = canvas.getBoundingClientRect();
-  if (viewMode === '3d' && lastCam) {
-    const sx = (e.clientX - r.left) / r.width * canvas.width;
-    const sy = (e.clientY - r.top) / r.height * canvas.height;
+  const target = e.target && e.target.width ? e.target : canvas;
+  const r = target.getBoundingClientRect();
+  if (viewMode !== '2d' && lastCam) {
+    const sx = (e.clientX - r.left) / r.width * target.width;
+    const sy = (e.clientY - r.top) / r.height * target.height;
     return pickGround(sim, lastCam, sx, sy);
   }
   return {
@@ -1379,9 +2158,10 @@ function applyTool(p, first) {
     colorsDirty = true;
   }
 }
-canvas.addEventListener('pointerdown', e => {
+function bindPointer(el) {
+el.addEventListener('pointerdown', e => {
   dragging = true;
-  canvas.setPointerCapture(e.pointerId);
+  el.setPointerCapture(e.pointerId);
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   lastPointer = { x: e.clientX, y: e.clientY };
   if (activePointers.size === 2) {
@@ -1392,7 +2172,7 @@ canvas.addEventListener('pointerdown', e => {
     if (g) applyTool(g, true);
   }
 });
-canvas.addEventListener('pointermove', e => {
+el.addEventListener('pointermove', e => {
   if (!dragging) return;
   if (activePointers.has(e.pointerId)) activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (activePointers.size === 2) {
@@ -1404,7 +2184,7 @@ canvas.addEventListener('pointermove', e => {
     pinchDist = d;
     return;
   }
-  if (tool === 'camera' && viewMode === '3d' && lastPointer) {
+  if (tool === 'camera' && viewMode !== '2d' && lastPointer) {
     camState.yaw -= (e.clientX - lastPointer.x) * 0.0052;
     camState.pitch = clamp(camState.pitch + (e.clientY - lastPointer.y) * 0.0042, 0.14, 1.32);
   } else if (tool !== 'camera') {
@@ -1418,14 +2198,17 @@ function endPointer(e) {
   if (activePointers.size === 0) { dragging = false; lastPointer = null; }
   pinchDist = 0;
 }
-canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', endPointer);
-canvas.addEventListener('wheel', e => {
+el.addEventListener('pointerup', endPointer);
+el.addEventListener('pointercancel', endPointer);
+el.addEventListener('wheel', e => {
   e.preventDefault();
-  if (viewMode === '3d') {
+  if (viewMode !== '2d') {
     camState.distFactor = clamp(camState.distFactor * Math.exp(e.deltaY * 0.0011), 0.42, 1.9);
   }
 }, { passive: false });
+}
+bindPointer(canvas);
+bindPointer(glCanvas);
 
 /* ---------- Controls ---------- */
 document.querySelectorAll('#presets button').forEach(btn => {
@@ -1440,9 +2223,9 @@ document.querySelectorAll('#tools button').forEach(btn => {
     document.querySelectorAll('#tools button').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     tool = btn.dataset.tool;
-    if (tool === 'camera') hintEl.textContent = viewMode === '3d'
+    if (tool === 'camera') hintEl.textContent = viewMode !== '2d'
       ? 'Drag to move the camera around the 3D scene. Pinch or scroll to zoom.'
-      : 'Camera works in 3D View. In Map 2D, pick Splash or Boat.';
+      : 'Camera works in Ultra 3D and CPU 3D. In Map 2D, pick Splash or Boat.';
     else if (tool === 'boat') hintEl.textContent = 'Tap or drag on the water — the boat follows and leaves a wake. WASD / arrow keys also steer.';
     else if (tool === 'raise') hintEl.textContent = 'Drag to raise land. Build an island and watch waves break on it.';
     else if (tool === 'dig') hintEl.textContent = 'Drag to dig land down. Dig a channel and water will flow into it.';
@@ -1451,12 +2234,12 @@ document.querySelectorAll('#tools button').forEach(btn => {
 });
 document.querySelectorAll('#viewmode button').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('#viewmode button').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    viewMode = btn.dataset.view;
-    hintEl.textContent = viewMode === '3d'
-      ? '3D view. Drag with Move Camera to orbit. Pinch or scroll to zoom.'
-      : 'Map 2D view. Splash, Boat, Raise and Dig work here too.';
+    setViewMode(btn.dataset.view);
+    hintEl.textContent = viewMode === 'ultra'
+      ? 'Ultra 3D: smooth GPU water. Drag with Move Camera to orbit, pinch to zoom.'
+      : viewMode === '3d'
+        ? 'CPU 3D: no GPU used. Drag with Move Camera to orbit, pinch to zoom.'
+        : 'Map 2D view. Splash, Boat, Raise and Dig work here too.';
   });
 });
 document.getElementById('waves').addEventListener('input', e => { settings.waves = e.target.value / 100; });
@@ -1474,7 +2257,7 @@ document.getElementById('damBtn').addEventListener('click', () => {
 });
 document.getElementById('shotBtn').addEventListener('click', () => {
   render();
-  canvas.toBlob(blob => {
+  (viewMode === 'ultra' ? glCanvas : canvas).toBlob(blob => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'aquaflux-' + preset + '.png';
@@ -1523,8 +2306,9 @@ function frame(now) {
   if (now - lastStats > 500) {
     lastStats = now;
     statsEl.textContent = Math.round(fpsEMA) + ' FPS · ' +
-      (viewMode === '3d' ? '3D · ' + lastQuadCount.toLocaleString() + ' faces · ' : 'Map 2D · ') +
-      sim.w + '×' + sim.h + ' water cells · CPU only, no GPU';
+      (viewMode === 'ultra' ? 'Ultra GPU · ' + Math.round(lastQuadCount).toLocaleString() + ' triangles · '
+        : viewMode === '3d' ? 'CPU 3D · ' + lastQuadCount.toLocaleString() + ' faces · ' : 'Map 2D · ') +
+      sim.w + '×' + sim.h + ' water cells';
     if (fpsEMA < 22 && document.getElementById('quality').value !== 'phone') {
       if (!lowFpsSince) lowFpsSince = now;
       else if (now - lowFpsSince > 3500) {
@@ -1541,6 +2325,7 @@ if (window.innerWidth < 700 || (navigator.hardwareConcurrency || 8) <= 4) {
 }
 resize();
 reset('island');
+setViewMode('ultra');
 requestAnimationFrame(frame);
 </script>
 </body>

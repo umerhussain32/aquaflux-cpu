@@ -1,6 +1,8 @@
-# AquaFlux CPU — Water Simulation (No GPU)
+# AquaFlux Ultra — Real 3D Water Simulation
 
-A 3D shallow-water simulation that runs fully on CPU.
+A real 3D shallow-water simulation. Ultra view uses the GPU
+for smooth per-pixel water like Fluid Flux; CPU 3D and Map 2D
+views need no GPU.
 Live: https://umerhussain32.github.io/aquaflux-cpu/ No GPU, no install,
 no internet needed. One file: `index.html`. Open it in any browser
 (Chrome on phone or PC).
@@ -12,9 +14,12 @@ Matthias Müller's "Real-time Simulation of Large Bodies of Water
 with Small Scale Details" — written with typed arrays so a CPU
 can run it in real time.
 
-The 3D view is a CPU software renderer: terrain + water mesh,
-sun glint, fresnel sky reflection, foam, fog, trees, 3D boat.
-Drag to orbit, pinch/scroll to zoom. A Map 2D view is also included.
+Ultra 3D (WebGL): smooth water with fresnel sky reflection,
+sun glint, animated foam, caustics, procedural terrain, sky
+with sun and clouds, cone trees, 3D boat. Drag to orbit,
+pinch/scroll to zoom. CPU 3D is a software renderer with no
+GPU. Map 2D is the top view. If WebGL is unavailable, the
+page falls back to CPU 3D automatically.
 
 Honest limit: exact Unreal Fluid Flux quality needs a GPU.
 What is real here: waves, shoreline foam, wet sand, river flow,
