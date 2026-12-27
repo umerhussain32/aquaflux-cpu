@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AquaFlux Ultra v6 — Real 3D Water Simulation</title>
+<title>AquaFlux Ultra v8 — Real 3D Water Simulation</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; height: 100dvh; }
@@ -71,7 +71,7 @@
 </head>
 <body>
 <header>
-  <h1>AquaFlux <span>Ultra v6</span></h1>
+  <h1>AquaFlux <span>Ultra v8</span></h1>
   <div class="sub">Real 3D shallow-water simulation — same core math as Fluid Flux. Ultra view uses your GPU for smooth water; CPU 3D and Map views need no GPU.</div>
   <div id="stats">loading water…</div>
 </header>
@@ -82,6 +82,7 @@
     <button data-view="ultra" class="active">Ultra 3D</button>
     <button data-view="3d">CPU 3D</button>
     <button data-view="2d">Map 2D</button>
+    <button id="beachCam">Beach Cam</button>
   </div>
   <div class="group" id="presets">
     <span class="glabel">Scene</span>
@@ -271,18 +272,28 @@ class ShallowWater {
         if (d < 0.0015) d = 0;
         depth[i] = d;
 
-        // Foam: fast shallow water and breaking edges make foam.
+        // Foam: fast water, breaking edges and wave crests make foam;
+        // the flow carries it downstream so it trails and streaks.
         const speed = Math.abs(fluxR[i]) + Math.abs(fluxD[i]);
-        let f = foam[i] * 0.972;
-        if (d > 0.015 && d < 0.6) {
+        let f = foam[i] * 0.978;
+        // Advection: pull foam from the upstream neighbour.
+        let up = 0;
+        if (x > 0 && fluxR[i - 1] > 0.02) up = Math.max(up, foam[i - 1] * Math.min(1, fluxR[i - 1] * 2.2));
+        if (x + 1 < w && fluxR[i] < -0.02) up = Math.max(up, foam[i + 1] * Math.min(1, -fluxR[i] * 2.2));
+        if (y > 0 && fluxD[i - w] > 0.02) up = Math.max(up, foam[i - w] * Math.min(1, fluxD[i - w] * 2.2));
+        if (y + 1 < h && fluxD[i] < -0.02) up = Math.max(up, foam[i + w] * Math.min(1, -fluxD[i] * 2.2));
+        if (up > f) f += (up - f) * 0.35;
+        if (d > 0.015) {
           const surf = terrain[i] + d;
           const gx = Math.abs((x + 1 < w ? terrain[i + 1] + depth[i + 1] : surf) - surf);
           const gy = Math.abs((y + 1 < h ? terrain[i + w] + depth[i + w] : surf) - surf);
           const grad = gx + gy;
           let gain = 0;
-          if (speed > 0.20) gain += Math.min(0.018, (speed - 0.20) * 0.05);
-          if (grad > 0.055) gain += Math.min(0.016, (grad - 0.055) * 0.22);
-          f += gain * clamp(1.15 - d / 0.6, 0.15, 1);
+          if (speed > 0.16) gain += Math.min(0.020, (speed - 0.16) * 0.05);
+          if (grad > 0.045) gain += Math.min(0.018, (grad - 0.045) * 0.22);
+          // Shallow rapids and shore wash foam most; deep churn still foams.
+          const depthFactor = d < 0.6 ? clamp(1.25 - d / 0.6, 0.35, 1) : 0.45;
+          f += gain * depthFactor;
         }
         foam[i] = f > 1 ? 1 : f;
 
@@ -492,12 +503,16 @@ function sceneTick(sim, preset, t, dt, settings) {
   const aspect = w / h;
 
   if (preset === 'island') {
-    // Wave train entering from the left edge.
-    const amp = settings.waves * 0.38;
+    // Ocean swell entering from the left: wave SETS like a real beach —
+    // a group of bigger waves, then a lull — with a slight angle so
+    // crests peel along the shore instead of hitting all at once.
+    const setWave = 0.62 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(t * 0.42), 1.6);
+    const amp = settings.waves * 0.42 * setWave;
     for (let y = 0; y < h; y++) {
       const v = y / (h - 1);
-      const wave = Math.sin(t * 1.9 - v * 2.2) * amp
-                 + Math.sin(t * 3.7 - v * 5.0) * amp * 0.35;
+      const wave = Math.sin(t * 1.75 - v * 3.1) * amp
+                 + Math.sin(t * 2.9 - v * 5.6 + 1.3) * amp * 0.38
+                 + Math.sin(t * 5.1 - v * 9.0) * amp * 0.14;
       for (let x = 0; x < 3; x++) {
         const i = y * w + x;
         const target = Math.max(0, wave - terrain[i]);
@@ -507,17 +522,19 @@ function sceneTick(sim, preset, t, dt, settings) {
       const i = y * w + (w - 1);
       depth[i] += (Math.max(0, -terrain[i]) - depth[i]) * 0.05;
     }
-    // Foam bands where waves wash the beach.
-    const foamStrength = 0.25 + settings.waves * 0.75;
+    // Foam where waves wash the beach, plus breaker bands further out
+    // where incoming waves steepen and spill before the shore.
+    const foamStrength = 0.28 + settings.waves * 0.65;
     for (let y = 0; y < h; y++) {
       const row = y * w;
       for (let x = 0; x < w; x++) {
         const i = row + x;
         const d = depth[i];
-        if (d > 0.02 && d < 0.30 && terrain[i] > -0.38) {
-          const band = 0.5 + 0.5 * Math.sin(t * 1.9 - x * 0.10 - y * 0.03);
-          const target = foamStrength * (0.30 + 0.55 * band) * (1 - d / 0.30);
-          if (sim.foam[i] < target) sim.foam[i] = target;
+        if (d > 0.02 && d < 0.48 && terrain[i] > -0.60) {
+          const band = 0.5 + 0.5 * Math.sin(t * 1.75 - x * 0.10 - y * 0.045);
+          const lace = 0.65 + 0.35 * Math.sin(x * 0.55 + y * 0.83 + t * 0.7);
+          const target = foamStrength * (0.22 + 0.45 * band) * lace * (1 - d / 0.55);
+          if (sim.foam[i] < target) sim.foam[i] = Math.min(1, target);
         }
       }
     }
@@ -538,6 +555,26 @@ function sceneTick(sim, preset, t, dt, settings) {
         depth[i] *= 0.92;
       }
     }
+    // Rapids foam: white water where the channel drops, narrows or
+    // runs shallow over rocks, streaking downstream with the current.
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        const d = depth[i];
+        if (d < 0.03 || d > 0.85) continue;
+        const drop = Math.abs(terrain[i + w] - terrain[i]) + Math.abs(terrain[i + 1] - terrain[i - 1]) * 0.5;
+        const shallow = clamp(1 - d / 0.85, 0, 1);
+        const streak = 0.5 + 0.5 * Math.sin(t * 3.2 - y * 0.42 + Math.sin(x * 0.35) * 2.0);
+        let gain = 0;
+        if (drop > 0.02) gain += Math.min(1, drop * 8) * 0.4;
+        gain += streak * shallow * 0.07;
+        if (gain > 0.02) {
+          const target = Math.min(1, gain * (0.25 + settings.waves * 0.4));
+          if (foam[i] < target) foam[i] += (target - foam[i]) * Math.min(1, dt * 3.5);
+        }
+      }
+    }
   } else if (preset === 'waterfall') {
     const flow = 0.6 + settings.waves * 1.8;
     for (let x = 0; x < w; x++) {
@@ -549,14 +586,28 @@ function sceneTick(sim, preset, t, dt, settings) {
         }
       }
     }
-    // Impact foam where the fall lands.
+    // Impact churn where the fall lands: a boiling white pool, a foam
+    // ring pushed outward, and a plume trailing downstream.
     const fy = Math.floor(h * 0.525);
-    for (let y = fy - 2; y < fy + 3; y++) {
+    const churn = 0.5 + settings.waves;
+    for (let y = fy - 6; y < fy + Math.floor(h * 0.20); y++) {
+      if (y < 0 || y >= h) continue;
       for (let x = 0; x < w; x++) {
         const u = x / (w - 1);
-        if (Math.abs(u - 0.5) * aspect < 0.055) {
-          const i = y * w + x;
-          if (depth[i] > 0.05) foam[i] = Math.min(1, foam[i] + dt * 1.15 * (0.4 + settings.waves));
+        const dxn = Math.abs(u - 0.5) * aspect;
+        const i = y * w + x;
+        if (depth[i] <= 0.04) continue;
+        if (y < fy + 5 && dxn < 0.085) {
+          // Boiling impact pool, strongest at the centre.
+          const core = 1 - dxn / 0.085;
+          const boil = 0.75 + 0.25 * Math.sin(t * 9.0 + x * 0.9 + y * 1.3);
+          foam[i] = Math.min(1, foam[i] + dt * 2.6 * churn * core * boil);
+        } else if (y >= fy + 5 && dxn < 0.075) {
+          // Downstream plume fading with distance, streaked by current.
+          const down = 1 - (y - fy - 5) / (h * 0.20);
+          const streak = 0.55 + 0.45 * Math.sin(t * 4.5 - y * 0.55 + x * 0.22);
+          const target = Math.min(1, down * streak * churn * 0.95 * (1 - dxn / 0.09));
+          if (foam[i] < target) foam[i] += (target - foam[i]) * Math.min(1, dt * 2.5);
         }
       }
     }
@@ -744,7 +795,7 @@ function buildSceneQuads(sim, cam, opts) {
             const spec = Math.pow(Math.max(0, refl[0] * viewDir[0] + refl[1] * viewDir[1] + refl[2] * viewDir[2]), 34);
             r += spec * 230; g += spec * 235; bl += spec * 240;
             // Foam.
-            const f = clamp(foam[ci], 0, 1) * 0.9;
+            const f = clamp(foam[ci], 0, 1) * 1.0;
             r = lerp(r, 250, f); g = lerp(g, 253, f); bl = lerp(bl, 255, f);
             const fc = fogMix(r, g, bl, cz, cam);
             quads.push({
@@ -1492,13 +1543,27 @@ void main(){
     vec3 hv = normalize(viewDir + uSunDir);
     float ndh = max(dot(n, hv), 0.0);
     col += vec3(1.0, 0.96, 0.86) * (pow(ndh, 260.0) * 1.6 + pow(ndh, 42.0) * 0.20);
+    // Layered foam: broad patches, fine lace bubbles, shore wash
+    // stripes rolling in, and whitecaps on steep wave faces.
     float foamN = fbm(vWorld.xz * 0.85 + vec2(uTime * 0.14, -uTime * 0.10));
-    float foamMask = smoothstep(0.52, 0.88, foamVal * 0.80 + foamN * 0.48);
-    float edge = smoothstep(0.30, 0.035, vDepth);
-    float stripes = 0.5 + 0.5 * sin(vDepth * 58.0 - uTime * 2.7 + foamN * 7.0);
-    float shoreFoam = edge * smoothstep(0.52, 0.92, stripes) * 0.85;
-    float foam = clamp(foamMask + shoreFoam, 0.0, 1.0);
-    col = mix(col, vec3(0.97, 0.99, 1.0), foam * 0.92);
+    float foamFine = vnoise(vWorld.xz * 3.4 + vec2(-uTime * 0.35, uTime * 0.28));
+    float foamLace = vnoise(vWorld.xz * 7.5 + vec2(uTime * 0.5, uTime * 0.4));
+    float foamBody = foamVal * 0.95 + foamN * 0.50 + foamFine * 0.22;
+    float foamMask = smoothstep(0.52, 0.90, foamBody);
+    foamMask *= 0.72 + 0.28 * foamLace;
+    float edge = smoothstep(0.45, 0.03, vDepth);
+    float stripes = 0.5 + 0.5 * sin(vDepth * 52.0 - uTime * 2.9 + foamN * 8.0);
+    float stripes2 = 0.5 + 0.5 * sin(vDepth * 118.0 - uTime * 4.6 + foamFine * 9.0);
+    float shoreFoam = edge * (smoothstep(0.42, 0.90, stripes) * 0.60
+                            + smoothstep(0.55, 0.95, stripes2) * 0.30);
+    shoreFoam *= 0.65 + 0.35 * foamLace;
+    float crestGlow = smoothstep(0.95, 0.78, n.y) * smoothstep(0.9, 0.25, vDepth);
+    col += vec3(0.02, 0.30, 0.28) * crestGlow * 0.55;
+    float crestFoam = smoothstep(0.94, 0.80, n.y)
+                    * smoothstep(0.42, 0.78, foamN * 0.7 + foamFine * 0.45) * 0.55;
+    float foam = clamp(foamMask + shoreFoam + crestFoam, 0.0, 1.0);
+    vec3 foamCol = mix(vec3(0.86, 0.93, 0.99), vec3(0.99, 1.0, 1.0), foamLace);
+    col = mix(col, foamCol, foam * 0.94);
     float alpha = clamp(mix(0.52, 0.965, absorb) + foam * 0.35, 0.0, 0.98);
     alpha *= smoothstep(0.012, 0.075, vDepth);
     gl_FragColor = vec4(applyFog(col, dist), alpha);
@@ -2232,7 +2297,7 @@ document.querySelectorAll('#tools button').forEach(btn => {
     else hintEl.textContent = HINTS[preset];
   });
 });
-document.querySelectorAll('#viewmode button').forEach(btn => {
+document.querySelectorAll('#viewmode button[data-view]').forEach(btn => {
   btn.addEventListener('click', () => {
     setViewMode(btn.dataset.view);
     hintEl.textContent = viewMode === 'ultra'
@@ -2241,6 +2306,16 @@ document.querySelectorAll('#viewmode button').forEach(btn => {
         ? 'CPU 3D: no GPU used. Drag with Move Camera to orbit, pinch to zoom.'
         : 'Map 2D view. Splash, Boat, Raise and Dig work here too.';
   });
+});
+document.getElementById('beachCam').addEventListener('click', () => {
+  // Movie shot: low camera over the sea in front of the beach,
+  // waves rolling past the lens and breaking on the shore.
+  if (preset !== 'island') reset('island');
+  if (viewMode !== 'ultra') setViewMode('ultra');
+  camState.yaw = -1.32;
+  camState.pitch = 0.17;
+  camState.distFactor = 0.60;
+  hintEl.textContent = 'Beach Cam: low over the sea, waves breaking on the shore. Drag to look around.';
 });
 document.getElementById('waves').addEventListener('input', e => { settings.waves = e.target.value / 100; });
 document.getElementById('rain').addEventListener('input', e => { settings.rain = e.target.value / 100; });
