@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AquaFlux Ultra v13 — Real 3D Water Simulation</title>
+<title>AquaFlux Ultra v14 — Real 3D Water Simulation</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; height: 100dvh; }
@@ -71,7 +71,7 @@
 </head>
 <body>
 <header>
-  <h1>AquaFlux <span>Ultra v13</span></h1>
+  <h1>AquaFlux <span>Ultra v14</span></h1>
   <div class="sub">Real 3D shallow-water simulation — same core math as Fluid Flux. Ultra view uses your GPU for smooth water; CPU 3D and Map views need no GPU.</div>
   <div id="stats">loading water…</div>
 </header>
@@ -611,7 +611,7 @@ function sceneTick(sim, preset, t, dt, settings) {
         for (let y = 0; y < 3; y++) {
           const i = y * w + x;
           depth[i] = Math.min(depth[i] + flow * dt * 2.2, 0.42 - terrain[i]);
-        if (depth[i] > 0.02 && depth[i] < 0.10) foam[i] = Math.min(0.25, foam[i] + dt * 0.5); // minimal foam, smooth river
+        foam[i] *= 0.94; // river: foam only at obstacles, fades fast elsewhere
         }
       }
       for (let y = h - 2; y < h; y++) {
@@ -1041,7 +1041,7 @@ const off = document.createElement('canvas');
 const offCtx = off.getContext('2d');
 let imgData = null;
 
-const SIZES = { phone: [96, 72], normal: [160, 120], high: [256, 192] };
+const SIZES = { phone: [80, 60], normal: [160, 120], high: [256, 192] };
 let sim = null, preset = 'island', tool = 'camera';
 let trees = [];
 let paused = false, simTime = 0, colorsDirty = false, lastColorFix = 0;
@@ -2553,7 +2553,7 @@ document.getElementById('beachCam').addEventListener('click', () => {
   // Movie shot: low camera over the sea in front of the beach,
   // waves rolling past the lens and breaking on the shore.
   if (preset !== 'beach') reset('beach');
-  if (viewMode !== 'ultra') setViewMode('ultra');
+  if (viewMode !== 'ultra') setViewMode(window.innerWidth < 700 ? '3d' : 'ultra');
   camState.yaw = 1.42;
   camState.pitch = 0.21;
   camState.distFactor = 0.50;
@@ -2642,7 +2642,7 @@ if (window.innerWidth < 700 || (navigator.hardwareConcurrency || 8) <= 4) {
 }
 resize();
 reset('island');
-setViewMode('ultra');
+setViewMode(window.innerWidth < 700 ? '3d' : 'ultra');
 requestAnimationFrame(frame);
 </script>
 </body>
