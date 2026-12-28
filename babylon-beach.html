@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Babylon Beach + Car</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{width:100%;height:100%;display:block}
+#hud{position:fixed;left:10px;top:10px;color:#fff;font:14px sans-serif;text-shadow:0 1px 3px #000}</style>
+<script src="./babylon.js"></script>
+</head><body><div id="hud">Babylon Beach — WASD drive, drag camera</div>
+<canvas id="c"></canvas>
+<script>
+const canvas=document.getElementById('c');
+const engine=new BABYLON.Engine(canvas,true,{preserveDrawingBuffer:true});
+engine.setHardwareScalingLevel(innerWidth<700?1.4:1.15);
+const scene=new BABYLON.Scene();
+scene.clearColor=new BABYLON.Color4(0.53,0.75,0.92,1);
+scene.fogMode=BABYLON.Scene.FOGMODE_EXP2; scene.fogDensity=0.0045;
+scene.fogColor=new BABYLON.Color3(0.72,0.84,0.94);
+const camera=new BABYLON.ArcRotateCamera('cam',-0.7,1.05,42,new BABYLON.Vector3(0,2,0),scene);
+camera.attachControl(canvas,true);
+camera.lowerRadiusLimit=12; camera.upperRadiusLimit=90;
+const sun=new BABYLON.DirectionalLight('sun',new BABYLON.Vector3(-0.5,-1,0.35),scene);
+sun.intensity=1.35; sun.position=new BABYLON.Vector3(35,45,-25);
+new BABYLON.HemisphericLight('hemi',new BABYLON.Vector3(0,1,0),scene).intensity=0.55;
+const shadow=new BABYLON.ShadowGenerator(1024,sun);
+function mat(r,g,b,rough=0.85,metal=0){const m=new BABYLON.PBRMaterial('m',scene);
+  m.albedoColor=new BABYLON.Color3(r,g,b); m.roughness=rough; m.metallic=metal; return m;}
+// Terrain with vertex colors
+const ground=BABYLON.MeshBuilder.CreateGround('g',{width:140,height:110,subdivisions:72,updatable:true},scene);
+const pos=ground.getVerticesData(BABYLON.VertexBuffer.PositionKind);
+const cols=[];
+function terrainH(x,z){const u=(x+70)/140,v=(z+55)/110;
+  const shore=0.46+Math.sin(v*4.2)*0.035;
+  let h=(u-shore)*15-0.6+Math.sin(u*20)*Math.sin(v*16)*0.18;
+  if(u>0.87)h+=(u-0.87)*20; return h;}
+for(let i=0;i<pos.length;i+=3){
+  const x=pos[i],z=pos[i+2],h=terrainH(x,z); pos[i+1]=h;
+  let c;
+  if(h<0.15)c=[0.52,0.48,0.42]; else if(h<1.6)c=[0.85,0.76,0.58];
+  else if(h<5)c=[0.34,0.58,0.26]; else c=[0.45,0.44,0.42];
+  const n=0.92+Math.random()*0.14;
+  cols.push(c[0]*n,c[1]*n,c[2]*n,1);
+}
+ground.updateVerticesData(BABYLON.VertexBuffer.PositionKind,pos);
+ground.setVerticesData(BABYLON.VertexBuffer.ColorKind,cols);
+ground.material=mat(1,1,1,0.95); ground.material.useVertexColors=true;
+ground.receiveShadows=true;
+// Water
+const water=BABYLON.MeshBuilder.CreateGround('w',{width:140,height:110,subdivisions:64},scene);
+water.position.y=0.05;
+const wmat=new BABYLON.ShaderMaterial('water',scene,{vertexSource:`
+  precision highp float;
+  attribute vec3 position; uniform mat4 worldViewProjection; uniform float uTime;
+  varying vec3 vW; varying vec3 vN;
+  void main(){ vec3 p=position; float t=uTime;
+    float amp=0.55+0.45*sin(t*0.24);
+    p.y+= (sin(p.x*0.20-t*0.9+p.z*0.05)*0.30+sin(p.x*0.42-t*1.5+p.z*0.11)*0.16+sin(p.x*0.9-t*2.6)*0.06)*amp;
+    vW=p; vN=normalize(vec3(sin(p.x*0.42-t*1.5)*0.22,1.0,cos(p.z*0.3-t)*0.14));
+    gl_Position=worldViewProjection*vec4(p,1.0); }`,
+  fragmentSource:`
+  precision highp float;
+  uniform float uTime; uniform vec3 uCam; varying vec3 vW; varying vec3 vN;
+  float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+  void main(){ vec3 V=normalize(uCam-vW);
+    vec3 N=normalize(vN+vec3(noise(vW.xz*2.0+uTime*0.5)-0.5,0.0,noise(vW.xz*2.0-uTime*0.4)-0.5)*0.5);
+    float fres=0.02+0.98*pow(1.0-max(dot(N,V),0.0),5.0);
+    float depth=clamp((-vW.x+2.0)/40.0,0.0,1.0);
+    vec3 col=mix(vec3(0.14,0.52,0.54),vec3(0.02,0.16,0.36),depth);
+    col=mix(col,vec3(0.55,0.74,0.92),clamp(fres*1.15,0.0,0.85));
+    vec3 L=normalize(vec3(-0.5,0.8,0.35));
+    col+=vec3(1.0,0.96,0.86)*pow(max(dot(reflect(-L,N),V),0.0),260.0)*1.9;
+    vec2 cp=vW.xz*0.85+vec2(noise(vW.xz*0.6+uTime*0.3),noise(vW.xz*0.6-uTime*0.25))*2.2;
+    float ca=pow(abs(sin(cp.x*2.0+uTime*1.3)*sin(cp.y*2.3-uTime*1.05)),3.0);
+    col+=vec3(0.42,0.62,0.58)*ca*(1.0-depth)*0.45;
+    float lace=noise(vW.xz*2.6+vec2(uTime*0.35,-uTime*0.22));
+    float shore=smoothstep(7.0,0.5,abs(vW.x+3.0+sin(vW.z*0.09)*2.5));
+    float foam=shore*smoothstep(0.42,0.78,lace)*0.85;
+    col=mix(col,vec3(0.98,0.99,1.0),foam);
+    gl_FragColor=vec4(col,mix(0.58,0.96,depth)+foam*0.3); }`},
+  {attributes:['position'],uniforms:['worldViewProjection','uTime','uCam'],needAlphaBlending:true});
+water.material=wmat;
+// Palm trees
+function palm(x,z,s=1){
+  const y=terrainH(x,z);
+  const trunk=BABYLON.MeshBuilder.CreateCylinder('t',{diameterTop:0.35*s,diameterBottom:0.6*s,height:6.5*s,tessellation:7},scene);
+  trunk.position.set(x,y+3.2*s,z); trunk.rotation.z=0.14; trunk.material=mat(0.48,0.35,0.22);
+  shadow.addShadowCaster(trunk);
+  for(let i=0;i<7;i++){
+    const leaf=BABYLON.MeshBuilder.CreatePlane('l',{width:4.6*s,height:1.1*s},scene);
+    leaf.position.set(x-0.9*s,y+6.6*s,z);
+    leaf.rotation.y=i/7*Math.PI*2; leaf.rotation.z=0.5;
+    leaf.material=mat(0.16,0.48,0.20); leaf.material.side=BABYLON.Mesh.DOUBLESIDE;
+    leaf.translate(BABYLON.Axis.X,2.0*s,BABYLON.Space.LOCAL);
+  }
+}
+[[16,-20,1.1],[22,8,1],[10,26,1.2],[30,-6,1],[6,-32,0.9]].forEach(([x,z,s])=>palm(x,z,s));
+// Rocks
+[[-16,-22,3.4],[-22,14,4.4],[-8,30,2.6]].forEach(([x,z,r])=>{
+  const rock=BABYLON.MeshBuilder.CreatePolyhedron('r',{type:1,size:r},scene);
+  rock.position.set(x,0.1,z); rock.rotation.set(0.4,1.1,0.2);
+  rock.material=mat(0.30,0.30,0.29,0.95); shadow.addShadowCaster(rock);
+});
+// Realistic-ish car: body, cabin, wheels, lights
+const car=new BABYLON.TransformNode('car',scene);
+const paint=mat(0.72,0.08,0.08,0.32,0.55);
+const glass=mat(0.08,0.14,0.20,0.12,0.7);
+const chrome=mat(0.85,0.87,0.90,0.25,0.9);
+const tireM=mat(0.05,0.05,0.05,0.95);
+function part(mesh,x,y,z,parent=car){mesh.position.set(x,y,z);mesh.parent=parent;shadow.addShadowCaster(mesh);return mesh;}
+part(BABYLON.MeshBuilder.CreateBox('body',{width:4.6,height:0.85,depth:1.95},scene),0,0.72,0).material=paint;
+const nose=part(BABYLON.MeshBuilder.CreateBox('nose',{width:1.1,height:0.55,depth:1.85},scene),2.65,0.58,0);
+nose.material=paint; nose.rotation.z=-0.10;
+const cabin=part(BABYLON.MeshBuilder.CreateBox('cabin',{width:2.3,height:0.78,depth:1.75},scene),-0.25,1.48,0);
+cabin.material=glass;
+part(BABYLON.MeshBuilder.CreateBox('roof',{width:2.0,height:0.10,depth:1.65},scene),-0.25,1.92,0).material=paint;
+part(BABYLON.MeshBuilder.CreateBox('grille',{width:0.12,height:0.4,depth:1.3},scene),3.18,0.55,0).material=chrome;
+[-0.68,0.68].forEach(z=>{
+  const hl=part(BABYLON.MeshBuilder.CreateSphere('hl',{diameter:0.34,segments:12},scene),3.05,0.82,z);
+  hl.material=mat(1,0.95,0.75,0.2,0.3); hl.material.emissiveColor=new BABYLON.Color3(0.9,0.85,0.6);
+  const tl=part(BABYLON.MeshBuilder.CreateBox('tl',{width:0.1,height:0.22,depth:0.5},scene),-2.32,0.85,z);
+  tl.material=mat(0.8,0.05,0.05,0.3); tl.material.emissiveColor=new BABYLON.Color3(0.5,0,0);
+});
+const wheels=[];
+[[1.65,0.95],[1.65,-0.95],[-1.65,0.95],[-1.65,-0.95]].forEach(([x,z])=>{
+  const w=BABYLON.MeshBuilder.CreateCylinder('wheel',{diameter:0.78,height:0.34,tessellation:20},scene);
+  w.rotation.x=Math.PI/2; w.material=tireM; part(w,x,0.39,z); wheels.push(w);
+  const hub=BABYLON.MeshBuilder.CreateCylinder('hub',{diameter:0.42,height:0.36,tessellation:12},scene);
+  hub.rotation.x=Math.PI/2; hub.material=chrome; part(hub,x,0.39,z);
+});
+car.position.set(14,terrainH(14,2)+0.05,2);
+car.rotation.y=-0.5;
+// Drive
+const keys={};
+addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let speed=0;
+const clockStart=performance.now();
+engine.runRenderLoop(()=>{
+  const t=(performance.now()-clockStart)/1000;
+  wmat.setFloat('uTime',t);
+  wmat.setVector3('uCam',camera.position);
+  if(keys['w'])speed=Math.min(speed+0.012,0.55);
+  else if(keys['s'])speed=Math.max(speed-0.012,-0.25);
+  else speed*=0.96;
+  if(keys['a'])car.rotation.y+=0.022*(speed>=0?1:-1);
+  if(keys['d'])car.rotation.y-=0.022*(speed>=0?1:-1);
+  car.position.x+=Math.cos(car.rotation.y)*speed;
+  car.position.z-=Math.sin(car.rotation.y)*speed;
+  car.position.y=terrainH(car.position.x,car.position.z)+0.05;
+  wheels.forEach(w=>w.rotation.y+=speed*1.4);
+  camera.target.copyFrom(car.position);
+  scene.render();
+});
+addEventListener('resize',()=>engine.resize());
+</script></body></html>
