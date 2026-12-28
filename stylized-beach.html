@@ -163,7 +163,7 @@
                 }
             }
             renderer.setSize(window.innerWidth, window.innerHeight);
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, window.innerWidth<700?1:1.5));
             renderer.shadowMap.enabled = true;
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -519,8 +519,8 @@
             const dirLight = new THREE.DirectionalLight(0xf8fafc, 1.25);
             dirLight.position.set(38, 42, -68);
             dirLight.castShadow = true;
-            dirLight.shadow.mapSize.width = 2048;
-            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
             dirLight.shadow.camera.near = 10;
             dirLight.shadow.camera.far = 160;
             const sd = 44;
@@ -605,7 +605,7 @@
             // =========================================================================
             // 6B. REALISTIC GLSL OCEAN SHADER (HIGH-RES 220x220, SSS & 360° COLLISION)
             // =========================================================================
-            const oceanGeo = new THREE.PlaneGeometry(340, 340, 220, 220);
+            const oceanGeo = new THREE.PlaneGeometry(340, 340, 140, 140);
             oceanGeo.rotateX(-Math.PI / 2);
 
             const oceanUniforms = {
