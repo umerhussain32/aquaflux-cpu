@@ -9,8 +9,8 @@
     <!-- Google Font: Inter -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Three.js & OrbitControls via CDN -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="./three128.js"></script>
+    <script src="./orbit128.js"></script>
     <style>
         body {
             margin: 0;
@@ -719,6 +719,10 @@
                             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
                             f.y
                         );
+                    }
+                    void main() {
+                        vec3 N = normalize(vNormal);
+                        vec3 viewDir = normalize(cameraPosition - vWorldPos);
                         // Dual-octave micro-wave normal ripple detail for crisp shimmer
                         float micro1 = noise(vWorldPos.xz * 1.45 + vec2(uTime * 0.45, -uTime * 0.65)) - 0.5;
                         float micro2 = noise(vWorldPos.xz * 3.1 - vec2(uTime * 0.35, uTime * 0.55)) - 0.5;
