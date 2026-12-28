@@ -15,6 +15,7 @@ button.active{background:#2e9e6b}</style>
 <button id="lower">Lower</button>
 <button id="smooth">Smooth</button>
 <label>Brush <input id="brush" type="range" min="2" max="16" value="7"></label>
+<button id="mode">Mode: Sculpt</button>
 <button id="new">New Island</button>
 </div>
 <script type="module">
@@ -109,7 +110,7 @@ const waterMat=new THREE.ShaderMaterial({
       float ca=pow(abs(sin(cp.x*2.0+uTime*1.3)*sin(cp.y*2.3-uTime*1.05)),3.0);
       col+=vec3(0.42,0.62,0.58)*ca*(1.0-depthMix)*0.5;
       float lace=noise(vW.xz*2.6+vec2(uTime*0.35,-uTime*0.22))*0.6+noise(vW.xz*6.5-uTime*0.5)*0.4;
-      float shoreFoam=(1.0-smoothstep(0.0,1.5,depth))*smoothstep(0.35,0.75,lace+0.18*sin(uTime*1.8-depth*4.0));
+      float shoreFoam=(1.0-smoothstep(0.0,0.9,depth))*smoothstep(0.45,0.80,lace+0.15*sin(uTime*1.8-depth*4.0));
       float wash=(1.0-smoothstep(0.0,0.45,depth))*0.75;
       float foam=clamp(shoreFoam+wash*smoothstep(0.3,0.7,lace),0.0,1.0);
       col=mix(col,vec3(0.98,0.99,1.0),foam*0.92);
@@ -125,7 +126,8 @@ scene.add(water);
 const ring=new THREE.Mesh(new THREE.RingGeometry(0.92,1,40).rotateX(-Math.PI/2),
   new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.85,side:THREE.DoubleSide}));
 ring.visible=false; scene.add(ring);
-let tool='raise';
+let tool='raise'; let mode='sculpt';
+document.getElementById('mode').onclick=()=>{mode=mode==='sculpt'?'camera':'sculpt';document.getElementById('mode').textContent='Mode: '+(mode==='sculpt'?'Sculpt':'Camera');};
 const brushEl=document.getElementById('brush');
 ['raise','lower','smooth'].forEach(id=>{
   document.getElementById(id).onclick=()=>{tool=id;
@@ -168,7 +170,7 @@ function sculpt(point){
 }
 renderer.domElement.addEventListener('pointerdown',e=>{
   const p=pick(e);
-  if(p&&p.y>-1){sculpting=true;sculpt(p);}
+  if(mode==='sculpt'&&p&&p.y>-1){sculpting=true;sculpt(p);}
   else orbiting=true;
   lx=e.clientX;ly=e.clientY;
 });
