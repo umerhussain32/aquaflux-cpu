@@ -409,6 +409,25 @@
                 return tex;
             }
             const grassGroundTex = createGrassGroundTexture();
+            const skyUniforms = {
+                topColor: { value: new THREE.Color(0x3a7bd5) },
+                middleColor: { value: new THREE.Color(0x8bd5f5) },
+                bottomColor: { value: new THREE.Color(0xe6eff5) },
+                sunDir: { value: new THREE.Vector3(38, 42, -68).normalize() },
+                sunGlow: { value: 1.0 },
+                sunCoreColor: { value: new THREE.Color(0xf8fafc) }
+            };
+            const skyMat = new THREE.ShaderMaterial({
+                uniforms: skyUniforms,
+                side: THREE.BackSide,
+                depthWrite: false,
+                vertexShader: `
+                    varying vec3 vWorldPos;
+                    void main() {
+                        vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
                 fragmentShader: `
                     uniform vec3 topColor;
                     uniform vec3 middleColor;
