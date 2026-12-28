@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AquaFlux Ultra v11 — Real 3D Water Simulation</title>
+<title>AquaFlux Ultra v12 — Real 3D Water Simulation</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; height: 100dvh; }
@@ -71,7 +71,7 @@
 </head>
 <body>
 <header>
-  <h1>AquaFlux <span>Ultra v11</span></h1>
+  <h1>AquaFlux <span>Ultra v12</span></h1>
   <div class="sub">Real 3D shallow-water simulation — same core math as Fluid Flux. Ultra view uses your GPU for smooth water; CPU 3D and Map views need no GPU.</div>
   <div id="stats">loading water…</div>
 </header>
@@ -372,9 +372,10 @@ class ShallowWater {
           const s = 0.8 + n * 0.4;
           r = 128 * s; g = 124 * s; b = 118 * s;
         }
-        if (slope > 0.78 && !building[i] && !town[i]) { // steep = rock
-          const k = clamp((slope - 0.78) * 1.3, 0, 0.85);
-          r = lerp(r, 118, k); g = lerp(g, 112, k); b = lerp(b, 104, k);
+        if (slope > 0.45 && !building[i] && !town[i]) { // steep = rock, wet-dark near water
+          const k = clamp((slope - 0.45) * 1.6, 0, 0.9);
+          const wetK = t < 0.25 ? 0.45 : 1; // wet rock below waterline band
+          r = lerp(r, 112 * wetK, k); g = lerp(g, 106 * wetK, k); b = lerp(b, 98 * wetK, k);
         }
         // Simple sun shading from terrain slope.
         const shade = clamp(1 + (tx * -0.55 + ty * -0.35), 0.62, 1.28);
@@ -416,9 +417,9 @@ function buildScene(sim, preset) {
         // Winding valley running top to bottom.
         const centre = 0.5 + Math.sin(v * 5.2) * 0.17 + Math.sin(v * 11) * 0.04;
         const d = Math.abs(u - centre) * aspect;
-        t = -0.55 + Math.pow(d * 2.15, 1.6) * 1.05 + (n - 0.5) * 0.55 + (1 - v) * 0.85
+        t = -0.55 + Math.pow(d * 1.9, 1.6) * 0.85 + (n - 0.5) * 0.22 * clamp(d * 4, 0.1, 1) + (1 - v) * 0.22
           + clamp(d * 3.2, 0, 0.38); // lifted banks
-        if (d < 0.045) t = Math.min(t, -0.78 + (1 - v) * 0.85); // carved channel
+        const bed = -0.68 + (1 - v) * 0.22; t = lerp(bed, t, clamp((d - 0.03) / 0.07, 0, 1)); // smooth carved channel
       } else if (preset === 'waterfall') {
         // High plateau, cliff, pool below.
         const cliff = 0.46 + Math.sin(u * 9) * 0.02;
@@ -428,11 +429,11 @@ function buildScene(sim, preset) {
           if (channel < 0.09) t += 0.28; // levee so the stream stays in its bed
           if (channel < 0.045) t = 1.02 + (cliff - v) * 0.45; // stream bed
         } else {
-          const drop = clamp((v - cliff) * 16, 0, 1);
-          const bowl = -1.05 + Math.pow(Math.abs(u - 0.5) * 1.7, 2) * 1.5
+          const dropRaw = clamp((v - cliff) * 4.5, 0, 1); const drop = dropRaw * dropRaw * (3 - 2 * dropRaw) + Math.sin(dropRaw * Math.PI * 3) * 0.06 * dropRaw * (1 - dropRaw);
+          const bowl = -1.05 + Math.pow(Math.abs(u - 0.5) * 2.6, 2) * 1.5
                      + Math.max(0, v - 0.80) * 5.0 + (n - 0.5) * 0.28;
           t = lerp(1.42, bowl, drop);
-          if (channel < 0.045 && v < 0.56) t = Math.min(t, lerp(1.02, -0.95, drop)); // fall chute
+          if (channel < 0.045 && v < 0.72) t = Math.min(t, lerp(1.02, -0.95, clamp(drop,0,1))); // stepped cascade chute
         }
       } else if (preset === 'beach') {
         // Real beach: sea on the left, wide flat wet sand, dry sand right,
@@ -483,7 +484,7 @@ function buildScene(sim, preset) {
     for (let y = 0; y < h; y++) {
       const v = y / (h - 1);
       const centre = 0.5 + Math.sin(v * 5.2) * 0.17 + Math.sin(v * 11) * 0.04;
-      const surface = 0.02 + (1 - v) * 0.85;
+      const surface = -0.02 + (1 - v) * 0.22;
       for (let x = 0; x < w; x++) {
         const u = x / (w - 1);
         if (Math.abs(u - centre) * aspect < 0.085) {
@@ -519,13 +520,13 @@ function sceneTick(sim, preset, t, dt, settings) {
     // Ocean swell entering from the left: wave SETS like a real beach —
     // a group of bigger waves, then a lull — with a slight angle so
     // crests peel along the shore instead of hitting all at once.
-    const setWave = 0.62 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(t * 0.42), 1.6);
+    const setWave = 0.62 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(t * 0.24), 1.6);
     const amp = settings.waves * 0.42 * setWave;
     for (let y = 0; y < h; y++) {
       const v = y / (h - 1);
-      const wave = Math.sin(t * 1.45 - v * 3.1) * amp
-                 + Math.sin(t * 2.9 - v * 5.6 + 1.3) * amp * 0.38
-                 + Math.sin(t * 5.1 - v * 9.0) * amp * 0.14;
+      const wave = Math.sin(t * 0.80 - v * 3.1) * amp
+                 + Math.sin(t * 1.6 - v * 5.6 + 1.3) * amp * 0.38
+                 + Math.sin(t * 2.8 - v * 9.0) * amp * 0.14;
       for (let x = 0; x < 3; x++) {
         const i = y * w + x;
         const target = Math.max(0, wave - terrain[i]);
@@ -538,7 +539,7 @@ function sceneTick(sim, preset, t, dt, settings) {
     if (preset === 'beach') {
       // Swash: the set wave sends a thin sheet rushing up the wet sand,
       // then it slides back, like the reference video.
-      const swashPhase = Math.sin(t * 1.45 - 0.9);
+      const swashPhase = Math.sin(t * 0.80 - 0.9);
       const swash = Math.pow(0.5 + 0.5 * swashPhase, 3) * settings.waves;
       if (swash > 0.03) {
         for (let y = 0; y < h; y++) {
@@ -546,9 +547,9 @@ function sceneTick(sim, preset, t, dt, settings) {
           for (let x = 0; x < w; x++) {
             const i = row + x;
             const tr = terrain[i];
-            if (tr > -0.18 && tr < 0.34) {
+            if (tr > -0.18 && tr < 0.52) {
               const reach = 1 - Math.abs(tr - 0.02) / 0.36;
-              depth[i] = Math.max(depth[i], swash * 0.12 * Math.max(0, reach));
+              depth[i] = Math.max(depth[i], swash * 0.24 * Math.max(0, reach));
               if (tr > -0.05) foam[i] = Math.min(1, foam[i] + dt * 1.2 * swash * reach);
             }
           }
@@ -564,7 +565,7 @@ function sceneTick(sim, preset, t, dt, settings) {
             const i = row + x;
             const tr = terrain[i];
             if (tr > -0.05 && tr < 0.34 && depth[i] > 0.005) {
-              depth[i] *= 1 - dt * 1.6 * backwash;
+              depth[i] *= 1 - dt * 2.6 * backwash;
               foam[i] = Math.min(1, foam[i] + dt * 0.55 * backwash);
             }
           }
@@ -609,7 +610,8 @@ function sceneTick(sim, preset, t, dt, settings) {
       if (Math.abs(u - centre) * aspect < 0.06) {
         for (let y = 0; y < 3; y++) {
           const i = y * w + x;
-          depth[i] = Math.min(depth[i] + flow * dt * 2.2, 1.05 - terrain[i]);
+          depth[i] = Math.min(depth[i] + flow * dt * 2.2, 0.42 - terrain[i]);
+        if (depth[i] > 0.02 && depth[i] < 0.10) foam[i] = Math.min(0.25, foam[i] + dt * 0.5); // minimal foam, smooth river
         }
       }
       for (let y = h - 2; y < h; y++) {
@@ -641,16 +643,30 @@ function sceneTick(sim, preset, t, dt, settings) {
     const flow = 0.6 + settings.waves * 1.8;
     for (let x = 0; x < w; x++) {
       const u = x / (w - 1);
-      if (Math.abs(u - 0.5) * aspect < 0.045) {
-        for (let y = 0; y < 3; y++) {
+      if (Math.abs(u - 0.5) * aspect < 0.055) {
+        for (let y = 0; y < 10; y++) {
           const i = y * w + x;
-          depth[i] = Math.min(depth[i] + flow * dt * 2.4, 1.80 - terrain[i]);
+          depth[i] = Math.min(depth[i] + flow * dt * 5.0, 1.95 - terrain[i]);
         }
       }
+      for (let y = h - 2; y < h; y++) depth[y * w + x] *= 0.94; // pool outflow
     }
     // Impact churn where the fall lands: a boiling white pool, a foam
     // ring pushed outward, and a plume trailing downstream.
     const fy = Math.floor(h * 0.525);
+    // Falling sheet: white streaks racing down the chute, always on.
+    for (let y = Math.floor(h * 0.40); y < fy; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = x / (w - 1);
+        if (Math.abs(u - 0.5) * aspect < 0.05) {
+          const i = y * w + x;
+          if (depth[i] > 0.01) {
+            const streak = 0.6 + 0.4 * Math.sin(t * 14 - y * 1.1 + x * 0.8);
+            foam[i] = Math.min(1, foam[i] + dt * 6 * streak);
+          }
+        }
+      }
+    }
     const churn = 0.5 + settings.waves;
     for (let y = fy - 6; y < fy + Math.floor(h * 0.20); y++) {
       if (y < 0 || y >= h) continue;
@@ -856,8 +872,15 @@ function buildSceneQuads(sim, cam, opts) {
             ];
             const spec = Math.pow(Math.max(0, refl[0] * viewDir[0] + refl[1] * viewDir[1] + refl[2] * viewDir[2]), 34);
             r += spec * 230; g += spec * 235; bl += spec * 240;
-            // Foam.
-            const f = clamp(foam[ci], 0, 1) * 1.0;
+            // Foam + scrolling flow-noise layers (rapids hack, no particles).
+            const ft = performance.now() * 0.001;
+            const streak = Math.sin(gx * 1.4 + Math.sin(gy * 0.35 - ft * 2.2) * 2.4) * 0.5 + 0.5;
+            const caustic = Math.pow(Math.abs(Math.sin(gx * 0.8 + ft * 1.6) * Math.sin(gy * 0.9 - ft * 1.3)), 3);
+            const shallowK = clamp(1.2 - avgDepth * 1.8, 0, 1);
+            r += streak * 14 + caustic * 46 * shallowK;
+            g += streak * 16 + caustic * 52 * shallowK;
+            bl += streak * 14 + caustic * 40 * shallowK;
+            const f = clamp(foam[ci] * 0.55, 0, 0.6); // minimal foam
             r = lerp(r, 250, f); g = lerp(g, 253, f); bl = lerp(bl, 255, f);
             const fc = fogMix(r, g, bl, cz, cam);
             quads.push({
@@ -1286,7 +1309,9 @@ function updateObjects(dt) {
   if (boat && boat.speed > 0.05) {
     const nx = boat.x + Math.cos(boat.angle) * boat.speed * dt;
     const ny = boat.y + Math.sin(boat.angle) * boat.speed * dt;
-    if (sim.depthAt(nx + Math.cos(boat.angle) * 3, ny + Math.sin(boat.angle) * 3) > 0.14) {
+    let treeHit = false;
+    for (const tr of trees) { const ddx = nx - tr.x, ddy = ny - tr.y; if (ddx * ddx + ddy * ddy < 16) { treeHit = true; break; } }
+    if (!treeHit && sim.depthAt(nx + Math.cos(boat.angle) * 3, ny + Math.sin(boat.angle) * 3) > 0.14) {
       boat.x = clamp(nx, 3, sim.w - 4);
       boat.y = clamp(ny, 3, sim.h - 4);
       // Wake: dip at the bow, raised foamy water at the stern.
@@ -1299,21 +1324,58 @@ function updateObjects(dt) {
         spawnSpray(boat.x + Math.cos(boat.angle) * 3.6, boat.y + Math.sin(boat.angle) * 3.6, 2, 5);
       }
     } else {
-      boat.speed *= 0.4; // shallow water: boat grounds
+      boat.speed *= 0.25; boat.angle += 0.6; // shallow/tree: boat grounds and turns away
     }
   }
 
   for (const c of crates) {
     if (sim.depthAt(c.x, c.y) > 0.05) {
       const v = sim.velocityAt(c.x, c.y);
-      c.x = clamp(c.x + v.vx * dt * 0.55, 2, sim.w - 3);
-      c.y = clamp(c.y + v.vy * dt * 0.55, 2, sim.h - 3);
+      const nx = clamp(c.x + v.vx * dt * 0.55, 2, sim.w - 3);
+      const ny = clamp(c.y + v.vy * dt * 0.55, 2, sim.h - 3);
+      // Land collision: crate cannot enter dry/shallow cells, it slides.
+      if (sim.depthAt(nx, ny) > 0.04) { c.x = nx; c.y = ny; }
+      else if (sim.depthAt(nx, c.y) > 0.04) c.x = nx;
+      else if (sim.depthAt(c.x, ny) > 0.04) c.y = ny;
       c.angle += c.spin * dt * (0.4 + Math.min(1, Math.abs(v.vx) + Math.abs(v.vy)));
+    }
+  }
+  // Crate-crate and crate-boat collisions: push apart, never overlap.
+  for (let a = 0; a < crates.length; a++) {
+    for (let b = a + 1; b < crates.length; b++) {
+      const A = crates[a], B = crates[b];
+      let dx = B.x - A.x, dy = B.y - A.y;
+      let d = Math.sqrt(dx * dx + dy * dy);
+      if (d < 3.2) {
+        if (d < 0.01) { dx = 1; dy = 0; d = 1; }
+        const push = (3.2 - d) / 2;
+        A.x -= dx / d * push; A.y -= dy / d * push;
+        B.x += dx / d * push; B.y += dy / d * push;
+        A.spin += 0.3; B.spin -= 0.3;
+      }
+    }
+    for (const tr of trees) {
+      const A = crates[a];
+      let dx = A.x - tr.x, dy = A.y - tr.y;
+      let d = Math.sqrt(dx * dx + dy * dy);
+      if (d < 2.6 && d > 0.01) { A.x = tr.x + dx / d * 2.6; A.y = tr.y + dy / d * 2.6; A.spin += 0.5; }
+    }
+    if (boat) {
+      const A = crates[a];
+      let dx = A.x - boat.x, dy = A.y - boat.y;
+      let d = Math.sqrt(dx * dx + dy * dy);
+      if (d < 5.2 && d > 0.01) {
+        A.x = boat.x + dx / d * 5.2;
+        A.y = boat.y + dy / d * 5.2;
+        A.spin += 0.8;
+        sim.splash(A.x | 0, A.y | 0, 1.6, 0.01);
+      }
     }
   }
 
   if (preset === 'waterfall') {
-    spawnSpray(sim.w * 0.5 + (Math.random() - 0.5) * sim.w * 0.045, sim.h * 0.53, 3, 7);
+    spawnSpray(sim.w * 0.5 + (Math.random() - 0.5) * sim.w * 0.045, sim.h * 0.53, 1, 4); // soft mist
+    if (Math.random() < dt * 2.2) sim.splash(sim.w * 0.5 | 0, sim.h * 0.56 | 0, 3.2, 0.012); // ripple rings
   }
   if (settings.rain > 0.02) {
     const n = Math.floor(settings.rain * 14);
