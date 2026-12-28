@@ -8,7 +8,7 @@
 <script type="module">
 import * as THREE from 'three';
 const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth<700?1:1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio,0.75));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -20,7 +20,7 @@ const sun = new THREE.DirectionalLight(0xfff2dd, 2.4);
 sun.position.set(-30,40,20); scene.add(sun);
 scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x8a7a5a, 0.9));
 // Terrain: beach slope, sea left
-const SEG = innerWidth<700?96:160;
+const SEG = innerWidth<700?80:128;
 const terrGeo = new THREE.PlaneGeometry(120,90,SEG,SEG*3/4|0);
 terrGeo.rotateX(-Math.PI/2);
 const tp = terrGeo.attributes.position;
