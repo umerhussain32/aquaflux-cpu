@@ -77,8 +77,13 @@ const waterMat = new THREE.ShaderMaterial({
       vec3 col=mix(vec3(0.16,0.48,0.52),vec3(0.02,0.15,0.34),depthMix);
       col=mix(col,vec3(0.55,0.74,0.92),clamp(fres*1.2,0.0,0.85));
       vec3 L=normalize(vec3(-0.5,0.8,0.35));
-      float spec=pow(max(dot(reflect(-L,vN),V),0.0),220.0);
+      float spec=pow(max(dot(reflect(-L,n2),V),0.0),300.0);
       col+=vec3(1.0,0.96,0.86)*spec*1.8;
+      vec3 n2=normalize(vN+vec3(noise(vW.xz*2.2+uTime*0.5)-0.5,0.0,noise(vW.xz*2.2-uTime*0.4)-0.5)*0.55);
+      float fres2=0.02+0.98*pow(1.0-max(dot(n2,V),0.0),5.0);
+      col=mix(col,vec3(0.60,0.78,0.94),clamp(fres2*0.55,0.0,0.5));
+      float ca=pow(abs(sin(vW.x*1.9+uTime*1.4)*sin(vW.z*2.2-uTime*1.1)),3.0);
+      col+=vec3(0.30,0.45,0.42)*ca*(1.0-depthMix)*0.5;
       float lace=noise(vW.xz*1.4+vec2(uTime*0.35,-uTime*0.22));
       float shore=smoothstep(7.0,0.5,abs(vW.x+2.0+sin(vW.z*0.09)*2.5));
       float foam=shore*smoothstep(0.32,0.72,lace);
@@ -101,6 +106,14 @@ for(let i=0;i<9;i++){
   const leaves=new THREE.Mesh(new THREE.ConeGeometry(3.2,2.4,8),leafMat);
   leaves.position.set(x-0.7,h+6.6,z);
   scene.add(trunk,leaves);
+}
+const shellMat=new THREE.MeshLambertMaterial({color:0xf2c894});
+const starMat=new THREE.MeshLambertMaterial({color:0xe67e22});
+for(let i=0;i<40;i++){
+  const x=2+Math.random()*30, z=-40+Math.random()*80, h=terrainH(x,z);
+  if(h<0.1||h>3) continue;
+  const m=new THREE.Mesh(new THREE.SphereGeometry(0.32,8,6), i%4?shellMat:starMat);
+  m.scale.y=0.35; m.position.set(x,h+0.1,z); scene.add(m);
 }
 let drag=false,lx=0,ly=0;
 addEventListener('pointerdown',e=>{drag=true;lx=e.clientX;ly=e.clientY;});
