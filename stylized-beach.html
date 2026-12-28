@@ -935,32 +935,44 @@
                     `
                 });
 
-                const grassCount = 28000;
-                const grassMesh = new THREE.InstancedMesh(bladeGeo, bladeMat, grassCount);
-                const dummy = new THREE.Object3D();
-                let placed = 0;
-                let attempts = 0;
-                while (placed < grassCount && attempts < grassCount * 5) {
-                    attempts++;
-                    const gx = (Math.random() - 0.5) * 76;
-                    const gz = -44 + Math.random() * 44;
-                    const gy = getTerrainHeight(gx, gz);
-                    if (gy < 2.2) continue;
-                    dummy.position.set(gx, gy - 0.05, gz);
-                    dummy.rotation.set(
-                        (Math.random() - 0.5) * 0.32,
-                        Math.random() * Math.PI * 2,
-                        (Math.random() - 0.5) * 0.32
-                    );
-                    const s = 0.78 + Math.random() * 0.75;
-                    dummy.scale.set(s * 1.15, s * (0.7 + Math.random() * 0.55), s);
-                    dummy.updateMatrix();
-                    grassMesh.setMatrixAt(placed, dummy.matrix);
-                    placed++;
-                }
-                grassMesh.count = placed;
-                grassMesh.instanceMatrix.needsUpdate = true;
-                scene.add(grassMesh);
+                // Procedural grass chunks: generated near camera, destroyed behind
+                window.__grassChunks = new Map();
+                window.__grassBladeGeo = bladeGeo;
+                window.__grassBladeMat = bladeMat;
+                window.__updateGrass = function(camX, camZ){
+                    const CH = 16, RAD = 2, PER = 420;
+                    const cx = Math.floor(camX / CH), cz = Math.floor(camZ / CH);
+                    const want = new Set();
+                    for(let dx=-RAD; dx<=RAD; dx++) for(let dz=-RAD; dz<=RAD; dz++){
+                        const kx=cx+dx, kz=cz+dz, key=kx+','+kz;
+                        want.add(key);
+                        if(window.__grassChunks.has(key)) continue;
+                        const mesh=new THREE.InstancedMesh(bladeGeo, bladeMat, PER);
+                        const dummy=new THREE.Object3D();
+                        let seed=(kx*374761393 + kz*668265263)>>>0;
+                        const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+                        let placed=0;
+                        for(let i=0;i<PER*4 && placed<PER;i++){
+                            const gx=kx*CH+rnd()*CH, gz=kz*CH+rnd()*CH;
+                            const gy=getTerrainHeight(gx,gz);
+                            if(gy<2.2) continue;
+                            dummy.position.set(gx,gy-0.05,gz);
+                            dummy.rotation.set((rnd()-0.5)*0.32,rnd()*Math.PI*2,(rnd()-0.5)*0.32);
+                            const sc=0.78+rnd()*0.75;
+                            dummy.scale.set(sc*1.15,sc*(0.7+rnd()*0.55),sc);
+                            dummy.updateMatrix();
+                            mesh.setMatrixAt(placed++,dummy.matrix);
+                        }
+                        mesh.count=placed;
+                        mesh.instanceMatrix.needsUpdate=true;
+                        scene.add(mesh);
+                        window.__grassChunks.set(key,mesh);
+                    }
+                    for(const [key,mesh] of window.__grassChunks){
+                        if(!want.has(key)){ scene.remove(mesh); mesh.dispose(); window.__grassChunks.delete(key); }
+                    }
+                };
+                window.__updateGrass(camera.position.x, camera.position.z);
             })();
 
             // =========================================================================
@@ -1227,6 +1239,7 @@
                 fireLight.intensity = targetFireInt > 0 ? targetFireInt + fl * 2.4 : 0;
 
                 controls.update();
+                if(window.__updateGrass) window.__updateGrass(camera.position.x, camera.position.z);
                 renderer.render(scene, camera);
             }
 
