@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>AquaFlux Ultra v12 — Real 3D Water Simulation</title>
+<title>AquaFlux Ultra v13 — Real 3D Water Simulation</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; height: 100dvh; }
@@ -71,7 +71,7 @@
 </head>
 <body>
 <header>
-  <h1>AquaFlux <span>Ultra v12</span></h1>
+  <h1>AquaFlux <span>Ultra v13</span></h1>
   <div class="sub">Real 3D shallow-water simulation — same core math as Fluid Flux. Ultra view uses your GPU for smooth water; CPU 3D and Map views need no GPU.</div>
   <div id="stats">loading water…</div>
 </header>
@@ -1041,7 +1041,7 @@ const off = document.createElement('canvas');
 const offCtx = off.getContext('2d');
 let imgData = null;
 
-const SIZES = { phone: [128, 96], normal: [192, 144], high: [256, 192] };
+const SIZES = { phone: [96, 72], normal: [160, 120], high: [256, 192] };
 let sim = null, preset = 'island', tool = 'camera';
 let trees = [];
 let paused = false, simTime = 0, colorsDirty = false, lastColorFix = 0;
@@ -1126,7 +1126,7 @@ function reset(newPreset) {
 
 function resize() {
   const main = canvas.parentElement;
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.6);
+  const dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 700 ? 1 : 1.5);
   const wpx = Math.max(320, Math.floor(main.clientWidth * dpr));
   const hpx = Math.max(240, Math.floor(main.clientHeight * dpr));
   canvas.width = wpx; canvas.height = hpx;
@@ -2605,7 +2605,7 @@ function frame(now) {
 
   if (!paused) {
     const stepDt = 1 / 120;
-    const steps = clamp(Math.round(dt / stepDt), 1, 3);
+    const steps = clamp(Math.round(dt / stepDt), 1, 2);
     for (let s = 0; s < steps; s++) {
       sceneTick(sim, preset, simTime, stepDt, settings);
       sim.step(stepDt, friction());
