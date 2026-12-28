@@ -631,8 +631,7 @@ function sceneTick(sim, preset, t, dt, settings) {
         const shallow = clamp(1 - d / 0.85, 0, 1);
         const streak = 0.5 + 0.5 * Math.sin(t * 3.2 - y * 0.42 + Math.sin(x * 0.35) * 2.0);
         let gain = 0;
-        if (drop > 0.02) gain += Math.min(1, drop * 8) * 0.4;
-        gain += streak * shallow * 0.07;
+        if (drop > 0.055) gain += Math.min(1, drop * 8) * 0.55; // foam only at obstacles/drops
         if (gain > 0.02) {
           const target = Math.min(1, gain * (0.25 + settings.waves * 0.4));
           if (foam[i] < target) foam[i] += (target - foam[i]) * Math.min(1, dt * 3.5);
