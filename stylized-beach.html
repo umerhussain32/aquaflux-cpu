@@ -972,7 +972,7 @@
                         if(!want.has(key)){ scene.remove(mesh); mesh.dispose(); window.__grassChunks.delete(key); }
                     }
                 };
-                window.__updateGrass(camera.position.x, camera.position.z);
+                window.__updateGrass(controls.target.x, controls.target.z);
             })();
 
             // =========================================================================
@@ -1239,7 +1239,7 @@
                 fireLight.intensity = targetFireInt > 0 ? targetFireInt + fl * 2.4 : 0;
 
                 controls.update();
-                if(window.__updateGrass) window.__updateGrass(camera.position.x, camera.position.z);
+                if(window.__updateGrass) window.__updateGrass(controls.target.x, controls.target.z);
                 renderer.render(scene, camera);
             }
 
