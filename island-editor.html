@@ -29,7 +29,7 @@ renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x8ec9ee);
-scene.fog=new THREE.Fog(0xa8d4f0,80,220);
+scene.fog=new THREE.Fog(0xa8d4f0,90,420);
 const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,0.1,500);
 let yaw=0.65,pitch=0.62,dist=78;
 scene.add(new THREE.HemisphereLight(0xcfe8ff,0x8a7a5a,0.95));
@@ -120,14 +120,15 @@ const waterMat=new THREE.ShaderMaterial({
       float shoreFoam=(1.0-smoothstep(0.0,1.1,depth))*smoothstep(0.32,0.72,lace+0.15*sin(uTime*1.8-depth*4.0))*1.25;
       float deepFoam=smoothstep(2.5,6.0,depth)*smoothstep(0.86,0.97,noise(vW.xz*0.55+uTime*0.12))*0.35;
       float wash=(1.0-smoothstep(0.0,0.45,depth))*0.75;
-      float foam=clamp(shoreFoam+deepFoam+wash*smoothstep(0.3,0.7,lace),0.0,1.0);
+      float camD=length(cameraPosition-vW);
+      float foam=clamp(shoreFoam+deepFoam+wash*smoothstep(0.3,0.7,lace),0.0,1.0)*(1.0-smoothstep(70.0,150.0,camD));
       col=mix(col,vec3(0.98,0.99,1.0),foam*0.92);
       float alpha=mix(0.42,0.96,depthMix)+foam*0.35;
       if(terr>0.35) alpha*=smoothstep(0.85,0.35,terr);
       gl_FragColor=vec4(col,clamp(alpha,0.0,0.98));
     }`
 });
-const water=new THREE.Mesh(new THREE.PlaneGeometry(SIZE*3.2,SIZE*3.2,90,90).rotateX(-Math.PI/2),waterMat);
+const water=new THREE.Mesh(new THREE.PlaneGeometry(SIZE*7,SIZE*7,90,90).rotateX(-Math.PI/2),waterMat);
 water.position.y=0.05;
 scene.add(water);
 // Sculpt brush ring
@@ -145,8 +146,13 @@ const brushEl=document.getElementById('brush');
 document.getElementById('new').onclick=()=>{seedIsland();refreshTerrain();};
 const trunkMat=new THREE.MeshLambertMaterial({color:0x5a3a22});
 const leafMats=[0x2e7d32,0x43a047,0x66bb4a].map(c=>new THREE.MeshLambertMaterial({color:c}));
-const leafCardGeo=new THREE.PlaneGeometry(1.15,1.15);
-const oakLeafMats=[0xd9a83c,0xe8c65a,0xc97b2d,0xf2dd8a].map(c=>new THREE.MeshLambertMaterial({color:c,side:THREE.DoubleSide}));
+const leafCanvas=document.createElement('canvas');leafCanvas.width=leafCanvas.height=64;
+const lctx=leafCanvas.getContext('2d');
+lctx.fillStyle='#ffffff';
+lctx.beginPath();lctx.moveTo(32,2);lctx.quadraticCurveTo(58,22,32,62);lctx.quadraticCurveTo(6,22,32,2);lctx.fill();
+const leafTex=new THREE.CanvasTexture(leafCanvas);
+const leafCardGeo=new THREE.PlaneGeometry(0.85,0.85);
+const oakLeafMats=[0xd9a83c,0xe8c65a,0xc97b2d,0xf2dd8a].map(c=>new THREE.MeshLambertMaterial({color:c,map:leafTex,alphaTest:0.45,side:THREE.DoubleSide}));
 function addTree(x,y,z){
   const g=new THREE.Group();
   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.62,4.6,8),trunkMat);
@@ -157,7 +163,7 @@ function addTree(x,y,z){
     br.rotation.z=-bx*0.42; br.rotation.x=bz*0.42;
     br.castShadow=true; g.add(br);
   });
-  const COUNT=260;
+  const COUNT=520;
   oakLeafMats.forEach((m,mi)=>{
     const inst=new THREE.InstancedMesh(leafCardGeo,m,COUNT/4);
     const dummy=new THREE.Object3D();
