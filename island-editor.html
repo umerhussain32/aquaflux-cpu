@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Island Editor v6 — Coastal Cove ocean</title>
-<style>body{margin:0;overflow:hidden;background:#87b5dd;font-family:sans-serif}canvas{display:block}
+<style>body{margin:0;overflow:hidden;background:#87b5dd;font-family:sans-serif}canvas{display:block;touch-action:none}
 #hud{position:fixed;left:10px;top:10px;color:#fff;text-shadow:0 1px 3px #000;font-size:14px}
 #bar{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;background:rgba(10,30,45,.78);
 border-radius:14px;padding:10px 14px;color:#fff;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}
@@ -273,6 +273,7 @@ scene.add(fireGroup);
 
 const ray=new THREE.Raycaster(), ptr=new THREE.Vector2();
 let sculpting=false, orbiting=false, lx=0, ly=0;
+const pointers=new Map(); let pinchDist=0;
 function pick(e){
   ptr.x=(e.clientX/innerWidth)*2-1; ptr.y=-(e.clientY/innerHeight)*2+1;
   ray.setFromCamera(ptr,camera);
@@ -305,13 +306,30 @@ function sculpt(point){
   refreshTerrain();
 }
 renderer.domElement.addEventListener('pointerdown',e=>{
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===2){
+    const pts=[...pointers.values()];
+    pinchDist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    sculpting=false; orbiting=false;
+    return;
+  }
   const p=pick(e);
   if(mode==='sculpt'&&p&&p.y>-1){ if(tool==='tree'){ if(p.y>0.3) addTree(p.x,p.y,p.z); } else {sculpting=true;sculpt(p);} }
   else orbiting=true;
   lx=e.clientX;ly=e.clientY;
 });
-addEventListener('pointerup',()=>{sculpting=false;orbiting=false;});
+addEventListener('pointerup',e=>{pointers.delete(e.pointerId);sculpting=false;orbiting=false;});
+addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);sculpting=false;orbiting=false;});
 addEventListener('pointermove',e=>{
+  if(pointers.has(e.pointerId)) pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===2){
+    const pts=[...pointers.values()];
+    const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    if(pinchDist>0) dist=Math.max(24,Math.min(130,dist*pinchDist/d));
+    pinchDist=d;
+    lx=e.clientX;ly=e.clientY;
+    return;
+  }
   const p=pick(e);
   if(p){ring.visible=true;ring.position.set(p.x,p.y+0.25,p.z);
     const R=parseFloat(brushEl.value);ring.scale.set(R,R,R);}
