@@ -426,7 +426,7 @@ function animate(){
   const sp=THREE.MathUtils.clamp(speed/6,0,1.3);
   splashes.forEach((s,i)=>{ s.material.opacity=.25+.6*sp*(0.75+.25*Math.sin(t*5+i*2));
     s.scale.set(1,1,.7+.5*sp); });
-  sternFoam.material.opacity=.15+.65*sp;
+  sternFoam.material.opacity=.08+.34*sp;
   knotsEl.textContent=(speed*2.4).toFixed(1)+' kn';
   // wake trail
   wakeTimer-=dt;
@@ -440,8 +440,8 @@ function animate(){
   for(let i=0;i<WAKE_N;i++){
     const pt=wakePts[Math.min(i,wakePts.length-1)]||{x:p.x,z:p.z,hx:1,hz:0};
     const wdt=3.2+i*.42;
-    wp.setXYZ(i*2,  pt.x-pt.hx*wdt,.34,pt.z-pt.hz*wdt);
-    wp.setXYZ(i*2+1,pt.x+pt.hx*wdt,.34,pt.z+pt.hz*wdt);
+    wp.setXYZ(i*2,  pt.x-pt.hx*wdt,.58,pt.z-pt.hz*wdt);
+    wp.setXYZ(i*2+1,pt.x+pt.hx*wdt,.58,pt.z+pt.hz*wdt);
     wu.setXY(i*2,0,i*.22); wu.setXY(i*2+1,1,i*.22);
   }
   wp.needsUpdate=true; wu.needsUpdate=true;
