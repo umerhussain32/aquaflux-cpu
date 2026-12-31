@@ -309,17 +309,17 @@ wakeGeo.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Arra
 wakeGeo.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(WAKE_N*2*2),2));
 { const idx=[]; for(let i=0;i<WAKE_N-1;i++){const a=i*2;idx.push(a,a+2,a+1,a+1,a+2,a+3);} wakeGeo.setIndex(idx); }
 const wake=new THREE.Mesh(wakeGeo,new THREE.MeshBasicMaterial({map:foamTexture(),
-  transparent:true,depthWrite:false,opacity:.9}));
+  transparent:true,depthWrite:false,opacity:.75,side:THREE.DoubleSide}));
 wake.frustumCulled=false; wake.renderOrder=3; scene.add(wake);
 const splashTex=foamTexture();
 const splashes=[];
 [-1,1].forEach(s=>{
   const sp=new THREE.Mesh(new THREE.PlaneGeometry(3.4,7).rotateX(-Math.PI/2),
-    new THREE.MeshBasicMaterial({map:splashTex,transparent:true,depthWrite:false,opacity:.85}));
+    new THREE.MeshBasicMaterial({map:splashTex,transparent:true,depthWrite:false,opacity:.6,side:THREE.DoubleSide}));
   sp.position.set(s*1.5,.3,9.5); sp.renderOrder=3; ship.add(sp); splashes.push(sp);
 });
 const sternFoam=new THREE.Mesh(new THREE.PlaneGeometry(6,8).rotateX(-Math.PI/2),
-  new THREE.MeshBasicMaterial({map:splashTex,transparent:true,depthWrite:false,opacity:.8}));
+  new THREE.MeshBasicMaterial({map:splashTex,transparent:true,depthWrite:false,opacity:.45,side:THREE.DoubleSide}));
 sternFoam.position.set(0,.3,-12.5); sternFoam.renderOrder=3; ship.add(sternFoam);
 
 // ---------- seagulls ----------
