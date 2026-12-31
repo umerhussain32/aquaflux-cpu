@@ -190,7 +190,7 @@ function foamTexture(){
   const c=document.createElement('canvas'); c.width=128; c.height=256;
   const x=c.getContext('2d'); x.clearRect(0,0,128,256);
   const gr=x.createLinearGradient(0,0,128,0);
-  gr.addColorStop(0,'rgba(255,255,255,0)'); gr.addColorStop(.5,'rgba(255,255,255,.5)');
+  gr.addColorStop(0,'rgba(255,255,255,0)'); gr.addColorStop(.5,'rgba(255,255,255,.26)');
   gr.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle=gr; x.fillRect(0,0,128,256);
   for(let i=0;i<5200;i++){
     const v=Math.random(), px=64+(Math.random()-.5)*110*(0.35+v*.65), py=v*256;
@@ -312,7 +312,7 @@ wakeGeo.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Arra
 wakeGeo.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(WAKE_N*2*2),2));
 { const idx=[]; for(let i=0;i<WAKE_N-1;i++){const a=i*2;idx.push(a,a+2,a+1,a+1,a+2,a+3);} wakeGeo.setIndex(idx); }
 const wake=new THREE.Mesh(wakeGeo,new THREE.MeshBasicMaterial({map:foamTexture(),
-  transparent:true,depthWrite:false,opacity:.75,side:THREE.DoubleSide}));
+  transparent:true,depthWrite:false,opacity:.55,side:THREE.DoubleSide}));
 wake.frustumCulled=false; wake.renderOrder=3; scene.add(wake);
 const splashTex=foamTexture();
 const splashes=[];
@@ -442,10 +442,10 @@ function animate(){
   const wp=wakeGeo.attributes.position, wu=wakeGeo.attributes.uv;
   for(let i=0;i<WAKE_N;i++){
     const pt=wakePts[Math.min(i,wakePts.length-1)]||{x:p.x,z:p.z,hx:1,hz:0};
-    const wdt=3.2+i*.42;
+    const wdt=2.4+i*.17;
     wp.setXYZ(i*2,  pt.x-pt.hx*wdt,.58,pt.z-pt.hz*wdt);
     wp.setXYZ(i*2+1,pt.x+pt.hx*wdt,.58,pt.z+pt.hz*wdt);
-    wu.setXY(i*2,0,i*.22); wu.setXY(i*2+1,1,i*.22);
+    wu.setXY(i*2,0,i*.12); wu.setXY(i*2+1,1,i*.12);
   }
   wp.needsUpdate=true; wu.needsUpdate=true;
   // gulls circle the ship
