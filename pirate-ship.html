@@ -467,5 +467,9 @@ function animate(){
   renderer.render(scene,camera);
 }
 camera.position.set(70,24,80); camTarget.set(22,5.5,38);
+for(let i=0;i<WAKE_N;i++) wakePts.push({
+  x:ship.position.x-Math.sin(heading)*(11+i*.55),
+  z:ship.position.z-Math.cos(heading)*(11+i*.55),
+  hx:Math.cos(heading), hz:-Math.sin(heading)});
 animate();
 </script></body></html>
