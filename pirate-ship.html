@@ -189,10 +189,10 @@ function sailTexture(skull){
 function foamTexture(){
   const c=document.createElement('canvas'); c.width=128; c.height=256;
   const x=c.getContext('2d'); x.clearRect(0,0,128,256);
-  for(let i=0;i<2600;i++){
+  for(let i=0;i<5200;i++){
     const v=Math.random(), px=64+(Math.random()-.5)*110*(0.35+v*.65), py=v*256;
     x.fillStyle=`rgba(255,255,255,${(1-v)*.75*Math.random()})`;
-    x.beginPath(); x.arc(px,py,1+Math.random()*3.2,0,6.29); x.fill();
+    x.beginPath(); x.arc(px,py,1.6+Math.random()*4.2,0,6.29); x.fill();
   }
   const t=new THREE.CanvasTexture(c); return t;
 }
@@ -204,7 +204,7 @@ const darkWood=new THREE.MeshStandardMaterial({color:0x2b1f13,roughness:.9});
 const trimMat=new THREE.MeshStandardMaterial({color:0x8a6a35,roughness:.6});
 { // lofted hull: sections bow(+z) to stern(-z)
   const secs=[ // z, halfWidth, deckY, keelY
-    [11,.25,3.4,1.2],[9.5,1.7,3.2,-.6],[6,2.7,3.0,-1.5],[0,3.1,2.95,-1.8],
+    [11,.25,3.4,1.2],[9.5,1.7,3.2,-.6],[6,2.7,3.0,-1.5], [0,3.1,2.95,-1.15],
     [-6,2.9,3.1,-1.5],[-9.5,2.45,3.9,.7],[-11,2.2,4.6,2.3]];
   const ring=[]; // cross-section points (x,y) starboard deck->keel->port deck
   const prof=[[1,1],[1,.55],[.92,.05],[.62,-.55],[0,-1],[-.62,-.55],[-.92,.05],[-1,.55],[-1,1]];
@@ -439,7 +439,7 @@ function animate(){
   const wp=wakeGeo.attributes.position, wu=wakeGeo.attributes.uv;
   for(let i=0;i<WAKE_N;i++){
     const pt=wakePts[Math.min(i,wakePts.length-1)]||{x:p.x,z:p.z,hx:1,hz:0};
-    const wdt=2.6+i*.34;
+    const wdt=3.2+i*.42;
     wp.setXYZ(i*2,  pt.x-pt.hx*wdt,.34,pt.z-pt.hz*wdt);
     wp.setXYZ(i*2+1,pt.x+pt.hx*wdt,.34,pt.z+pt.hz*wdt);
     wu.setXY(i*2,0,1-i/(WAKE_N-1)); wu.setXY(i*2+1,1,1-i/(WAKE_N-1));
