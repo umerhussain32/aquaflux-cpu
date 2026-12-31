@@ -189,6 +189,9 @@ function sailTexture(skull){
 function foamTexture(){
   const c=document.createElement('canvas'); c.width=128; c.height=256;
   const x=c.getContext('2d'); x.clearRect(0,0,128,256);
+  const gr=x.createLinearGradient(0,0,128,0);
+  gr.addColorStop(0,'rgba(255,255,255,0)'); gr.addColorStop(.5,'rgba(255,255,255,.5)');
+  gr.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle=gr; x.fillRect(0,0,128,256);
   for(let i=0;i<5200;i++){
     const v=Math.random(), px=64+(Math.random()-.5)*110*(0.35+v*.65), py=v*256;
     x.fillStyle=`rgba(255,255,255,${.35+.6*Math.random()})`;
