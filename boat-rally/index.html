@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Boat rally prompts (Copy)</title>
+<meta name="claude:search" content="A playable 3D boat race and the twelve prompts behind its look. Drag a slider to see the same river go from flat shapes to a realistic evening valley, one technique at a time, copy one full prompt or each step, or play the race on a phone or computer. Dark teal and burnt orange. Also known as: boat racing game, three.js graphics prompts, make it look real prompts.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..112,400..800&display=swap">
+<style>
+:root{--bg:#0b2529;--deep:#071a1d;--ink:#f7f0e4;--soft:#b9cbc9;--line:#24474b;--go:#c94a12}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);color-scheme:dark;font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-stretch:112%;font-weight:800;line-height:1.05;margin:0;text-wrap:balance}
+p{margin:0}
+.band{padding-inline:max(5vw,16px)}.in{max-width:1240px;margin:auto}
+button{font:inherit;font-weight:700;color:var(--ink);border:0;border-radius:10px;min-height:44px;padding:10px 18px;background:#1b4146;cursor:pointer;touch-action:manipulation}
+button:hover{background:#26545a}button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.go{background:var(--go);font-size:18px;padding:14px 28px}.go:hover{background:#dd5718}
+#stage{position:relative;height:min(62svh,700px);min-height:320px;background:var(--deep);overflow:hidden}
+#stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 42%;opacity:0;transition:opacity .28s}
+#stage img.on{opacity:1}
+#intro .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px 56px;align-items:center;padding-block:26px 36px}
+h1{font-size:clamp(32px,4.2vw,50px)}
+#intro .go{margin-top:18px}#intro p{color:var(--soft);margin-top:10px}
+#step label{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;font-size:22px;font-weight:800;font-stretch:112%}
+#step label small{font-size:15px;font-weight:500;font-stretch:100%;color:var(--soft)}
+input[type=range]{appearance:none;width:100%;height:44px;margin:4px 0 0;background:none;cursor:pointer;touch-action:pan-y}
+input[type=range]::-webkit-slider-runnable-track{height:10px;border-radius:5px;background:linear-gradient(90deg,#f0803f var(--p,100%),#24474b var(--p,100%))}
+input[type=range]::-moz-range-track{height:10px;border-radius:5px;background:linear-gradient(90deg,#f0803f var(--p,100%),#24474b var(--p,100%))}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:32px;height:32px;margin-top:-11px;border-radius:50%;background:var(--ink);border:7px solid var(--go)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--ink);border:7px solid var(--go)}
+.ends{display:flex;justify-content:space-between;color:var(--soft);font-size:14px}
+#prompts{background:var(--ink);color:#14282a;padding-block:clamp(36px,5vw,68px)}
+#prompts button{background:#14373b;color:#fff}#prompts button:hover{background:#1f4d52}#prompts button:focus-visible{outline-color:#14282a}
+.top{display:flex;flex-wrap:wrap;gap:18px 32px;align-items:end;justify-content:space-between}.top h2{font-size:clamp(30px,4.4vw,46px)}.top p{margin-top:10px;max-width:58ch;color:#3d5355}
+#first{padding:clamp(20px,3vw,36px);border-radius:16px;background:#e4622a;color:#1a0d05}#first .top p{color:#1a0d05}#first #all{font-size:18px;padding:14px 28px}
+#full{margin-top:22px;padding:18px 20px;max-height:340px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;background:var(--ink);color:#14282a;font-size:15px}#full:focus-visible{outline:3px solid #14282a;outline-offset:3px}
+#each{margin-top:clamp(36px,5vw,60px)}#each h2{font-size:clamp(26px,3.4vw,36px)}
+ol{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:44px}
+li{display:grid;grid-template-rows:auto auto 1fr;align-items:start;grid-template-columns:132px minmax(0,1fr);gap:6px 18px;padding-block:22px;border-bottom:1px solid #cfc7b6}
+li img{width:132px;height:148px;object-fit:cover;border-radius:10px;background:#cfc7b6;grid-row:span 3}
+li h3{font-size:21px}li h3 span{color:#a83a0a;margin-right:.35em}
+li button{justify-self:start;font-size:15px;padding:8px 16px}
+footer{padding-block:32px 44px;color:var(--soft);font-size:15px}footer p{max-width:70ch}footer p+p{margin-top:8px}
+#game{position:fixed;inset:0;z-index:9;background:#20282d}#game[hidden]{display:none}#game iframe{border:0;width:100%;height:100%;display:block}
+#back{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));background:#141b1fb3;font-size:14px;font-weight:600;padding:9px 13px;border-radius:8px}
+@media(orientation:landscape){#back{bottom:auto;top:max(12px,env(safe-area-inset-top))}}
+.lock{overflow:hidden}
+@media(max-width:860px){#intro .in,ol{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){#first #all{width:100%}li{grid-template-columns:92px minmax(0,1fr);column-gap:14px}li img{width:92px;height:132px}#stage{height:42svh;min-height:260px}h1{font-size:30px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style></head><body>
+<main>
+<div id="stage"><img class="on" src="img/12.webp" alt="Two rally boats racing down a river past a timbered village at sunset">
+</div>
+<section id="intro" class="band"><div class="in"><div id="step"><label for="lv"><span id="nm">Color grade</span><small id="ct">all 12 prompts applied</small></label><input id="lv" type="range" min="0" max="12" value="12" step="1"><div class="ends"><span>Flat shapes</span><span>Drag to add each prompt</span><span>Finished</span></div></div><div id="say"><h1>The 12 prompts behind the boat rally</h1><button class="go" id="play" type="button">Play the race</button><p>Start fourth, reach the bridge first. Works on phones and computers.</p></div></div></section>
+<section id="prompts" class="band"><div class="in"><div id="first"><div class="top"><div><h2>Copy the full prompt</h2><p>One paste builds the scene and adds all 12 upgrades in order. Swap the river and boats for your own idea.</p></div><button id="all" type="button">Copy full prompt</button></div><div id="full" tabindex="0" role="region" aria-label="Full prompt"></div></div>
+<div class="top" id="each"><div><h2>Or add one at a time</h2><p>Already have a scene? Paste these in order and look at the result before the next one.</p></div></div>
+<ol id="list"></ol></div></section>
+</main>
+<footer class="band"><div class="in"><p>The scenery, textures and light are computed in code, with no downloaded 3D models or image textures. The race runs in your browser and saves only your best time and settings on your own device.</p><p>The prompts sum up the steps that built this scene, which took many rounds of work. Your result will differ with your scene and the AI you use.</p></div></footer>
+<div id="game" hidden><button id="back" type="button">Back to prompts</button></div>
+<script>{
+const P=[
+['Procedural noise','Replace every flat color with materials computed from layered procedural noise: rock, soil, moss, bark, planks, plaster, roof tile, foam. Rebuild trees from leaf sprites on branches and mountains from ridged noise. No image files.'],
+['Normal maps',"Derive a normal map from each material's height and light every surface with it. Give the river three scales of moving ripples and let each boat's wake bend the surface."],
+['Roughness map','Give every material a roughness value and use a Cook-Torrance highlight plus sky reflections. Wet rock, varnish and water should shine; moss, bark and plaster should not.'],
+['Ambient occlusion',"Darken places the sky can't reach: under trees, inside tree crowns, the cockpit, the base of walls, and the water beside each hull."],
+['HDRI sky','Compute a high dynamic range evening sky with a low sun and two layers of lit clouds. Use it as the background, the ambient light and the reflection source.'],
+['Soft shadows','Add two sun shadow maps, one sharp near the boat and one wide for the valley, with soft filtered edges. Trees should cast shadows across the river.'],
+['Planar reflection','Render the scene again from a camera mirrored under the water, and show it on the river, stretched and broken by the ripples and stronger at shallow angles.'],
+['Subsurface scattering','Let sunlight pass through leaves and thin wave crests when they are between the camera and the sun.'],
+['Particles','Throw spray from the hull edges and stern of every boat: thousands of fine droplets stretched along their motion, plus a little mist. Each drop follows gravity.'],
+['Volumetric light','March through low river mist and add sunlight only where the shadow map says it is lit, so hills and roofs cut visible beams.'],
+['Motion blur','Blur each pixel along its true screen motion using depth and the previous camera. Keep the boats sharp.'],
+['Color grade','Finish with a filmic tone curve, soft bloom, warm highlights, cool shadows, a slight vignette and fine grain.']];
+const $=i=>document.getElementById(i),stage=$('stage'),lv=$('lv');
+$('list').innerHTML=P.map(([n,t],i)=>`<li><img loading="lazy" src="img/t${i+1}.webp" alt="The scene after adding ${n.toLowerCase()}"><h3><span>${i+1}</span>${n}</h3><p>${t}</p><button type="button" data-c="${i+1}" aria-label="Copy prompt ${i+1}, ${n}">Copy</button></li>`).join('');
+/* the other stages load once the page is up */
+const im=[];im[12]=stage.querySelector('img');
+const load=()=>{for(let i=0;i<12;i++){const e=new Image;e.alt='';e.src=`img/${i}.webp`;stage.prepend(e);im[i]=e}};
+const show=()=>{const n=+lv.value;if(n<12&&!im[0])load();im.forEach((e,i)=>e.classList.toggle('on',i==n));$('nm').textContent=n?P[n-1][0]:'“Make it look real”';$('ct').textContent=n==12?'all 12 prompts applied':n?`prompt ${n} of 12 added`:'what a vague prompt gives you';lv.style.setProperty('--p',n/12*100+'%');lv.setAttribute('aria-valuetext',$('nm').textContent)};
+lv.addEventListener('input',show);show();addEventListener('load',()=>setTimeout(()=>im[0]||load(),1200));
+const copy=async(b,t)=>{const was=b.dataset.t||(b.dataset.t=b.textContent);let ok=0;try{await navigator.clipboard.writeText(t);ok=1}catch{const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.append(a);a.select();try{ok=document.execCommand('copy')}catch{}a.remove()}b.textContent=ok?'Copied':'Select the text to copy';clearTimeout(b.k);b.k=setTimeout(()=>b.textContent=was,1600)};
+const full=`Build a playable boat race that runs in the browser with three.js and WebGL 2: a winding river between hills, trees on both banks, a village and a stone bridge at the finish, three rival boats, and a camera that follows behind my boat. Arrow keys steer. On a phone, holding the left or right side of the screen steers. If I already have a scene, upgrade that instead.
+
+Start with simple shapes and flat colors and get the race working. Then make it look real by adding these 12 upgrades in order. After each one, run it, look at a screenshot, and fix what looks wrong before you go on.
+
+${P.map(([n,t],i)=>`${i+1}. ${n}: ${t}`).join('\n\n')}
+
+Keep it smooth: lower the resolution when the frame rate drops, and use lighter scenery and smaller textures on phones.`;
+$('full').textContent=full;
+document.addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(b)copy(b,P[b.dataset.c-1][1])});
+$('all').onclick=e=>copy(e.currentTarget,full);
+/* the game loads only when asked for, and is removed again on the way back */
+const G=$('game');const open=()=>{if(!G.hidden)return;const f=document.createElement('iframe');f.src='game.html';f.title='Boat rally game';f.allow='autoplay; fullscreen';f.onload=()=>f.focus();G.prepend(f);G.hidden=false;document.documentElement.classList.add('lock')};
+const shut=()=>{G.querySelector('iframe')?.remove();G.hidden=true;document.documentElement.classList.remove('lock');$('play').focus()};
+$('play').onclick=()=>{open();try{if(location.hash!='#play')location.hash='play'}catch{}};
+$('back').onclick=()=>{shut();try{history.replaceState(null,'',location.pathname+location.search)}catch{}};
+const route=()=>location.hash=='#play'?open():G.hidden||shut();addEventListener('hashchange',route);if(location.hash=='#play')open();
+}</script></body></html>
