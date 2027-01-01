@@ -57,16 +57,51 @@ scene.add(sky);
 
 // ---------- island terrain (analytic height, shared idea with water) ----------
 const ISL = new THREE.Vector2(-95,-40), ISL_R = 95;
+// lake in the island interior, river flowing from it down to the sea (east shore)
+const RIVER_DIR = new THREE.Vector2(95,40).normalize();       // toward the bay/ship
+const LAKE = ISL.clone().addScaledVector(RIVER_DIR,-10);      // island interior
+const LAKE_R = 20, LAKE_Y = 4.2;
+const MOUTH = ISL.clone().addScaledVector(RIVER_DIR,90);      // just past the beach
+const RIVER_PTS = [];
+for(let i=0;i<=40;i++){
+  const s=i/40;
+  const px=LAKE.x+(MOUTH.x-LAKE.x)*s, pz=LAKE.y+(MOUTH.y-LAKE.y)*s;
+  const meander=Math.sin(s*Math.PI*2.1)*6.5*Math.sin(Math.min(s*1.15,1)*Math.PI);
+  RIVER_PTS.push({s,
+    x:px-RIVER_DIR.y*meander, z:pz+RIVER_DIR.x*meander,
+    floor:3.6-4.1*Math.pow(s,1.5)-1.15*THREE.MathUtils.smoothstep(s,.78,.85),
+    w:3.9+2.7*s});
+}
+function riverInfo(x,z){ // nearest river point: distance, channel floor, half-width
+  let best=1e9, bp=RIVER_PTS[0];
+  for(const p of RIVER_PTS){
+    const dd=(x-p.x)*(x-p.x)+(z-p.z)*(z-p.z);
+    if(dd<best){best=dd;bp=p;}
+  }
+  return {d:Math.sqrt(best), floor:bp.floor, w:bp.w, s:bp.s};
+}
 function terrainH(x,z){
   const d = Math.hypot(x-ISL.x, z-ISL.y);
   let h = 16*Math.exp(-Math.pow(d/52,2)) + 7*Math.exp(-Math.pow((d-38)/30,2)) - 4.5;
   h += 1.6*Math.sin(x*.045)*Math.cos(z*.05)*Math.exp(-d/90);
   const d2 = Math.hypot(x-150, z+170);           // far second island
   h += 13*Math.exp(-Math.pow(d2/60,2)) - 1.2*Math.exp(-Math.pow(d2/110,2));
+  // lake bowl: flat floor under the water, banks rising to the hills
+  const dl = Math.hypot(x-LAKE.x, z-LAKE.y);
+  if(dl < LAKE_R+16){
+    const bowl = (LAKE_Y-1.05) + Math.pow(Math.max(dl-LAKE_R*.72,0),1.7)*.09;
+    h = Math.min(h, bowl);
+  }
+  // carved river channel from lake to sea
+  const ri = riverInfo(x,z);
+  if(ri.d < ri.w+8 && ri.s>.02){
+    const carved = ri.floor + Math.pow(Math.max(ri.d-ri.w*.55,0),1.6)*.18;
+    h = Math.min(h, carved);
+  }
   return h;
 }
 {
-  const SEG = phone?90:130, SIZE=760;
+  const SEG = phone?170:230, SIZE=760;
   const g = new THREE.PlaneGeometry(SIZE,SIZE,SEG,SEG); g.rotateX(-Math.PI/2);
   const pos = g.attributes.position, cols=[];
   const cSand=new THREE.Color(0xe8cf9e), cWet=new THREE.Color(0xc9ab74),
@@ -74,10 +109,13 @@ function terrainH(x,z){
         cRock=new THREE.Color(0x8a7f6d), tmp=new THREE.Color();
   for(let i=0;i<pos.count;i++){
     const x=pos.getX(i), z=pos.getZ(i), h=terrainH(x,z); pos.setY(i,h);
+    const riC=riverInfo(x,z), dlC=Math.hypot(x-LAKE.x,z-LAKE.y);
     if(h<0.25) tmp.copy(cWet).lerp(cSand, THREE.MathUtils.clamp((h+2)/2.2,0,1));
     else if(h<1.4) tmp.copy(cSand);
     else if(h<7) tmp.copy(cGrass).lerp(cDark, .5+.5*Math.sin(x*.21+z*.17));
     else tmp.copy(cDark).lerp(cRock, THREE.MathUtils.clamp((h-7)/7,0,1));
+    if(riC.d<riC.w+2.4 && h<riC.floor+1.7) tmp.copy(cWet).lerp(cRock,.35); // river banks
+    if(dlC<LAKE_R+3.5 && h<LAKE_Y+.8) tmp.copy(cSand).lerp(cWet,.45);       // lake shore
     const n=.94+.1*Math.sin(x*1.7)*Math.sin(z*1.9); cols.push(tmp.r*n,tmp.g*n,tmp.b*n);
   }
   g.setAttribute('color', new THREE.Float32BufferAttribute(cols,3)); g.computeVertexNormals();
@@ -162,7 +200,8 @@ let placed=0, guard=0;
 while(placed<(phone?26:42) && guard++<600){
   const a=Math.random()*6.28, r=18+Math.random()*58;
   const x=ISL.x+Math.cos(a)*r, z=ISL.y+Math.sin(a)*r, h=terrainH(x,z);
-  if(h>1.2&&h<8){ palm(x,z,.8+Math.random()*.7); placed++; }
+  if(h>1.2&&h<8 && Math.hypot(x-LAKE.x,z-LAKE.y)>LAKE_R+3 && riverInfo(x,z).d>8){
+    palm(x,z,.8+Math.random()*.7); placed++; }
 }
 const rockMat=new THREE.MeshLambertMaterial({color:0x7d7668});
 for(let i=0;i<14;i++){
@@ -239,6 +278,123 @@ function sprayTexture(){
   gr.addColorStop(1,'rgba(255,255,255,0)');
   x.fillStyle=gr; x.fillRect(0,0,64,64);
   return new THREE.CanvasTexture(c);
+}
+
+
+// ---------- lake + river ----------
+const freshUni = { uTime:waterUni.uTime, uSun:waterUni.uSun,
+  uSunCol:waterUni.uSunCol, uSky:waterUni.uSky };
+const FRESH_FRAG_HEAD = `uniform float uTime; uniform vec3 uSun,uSunCol,uSky;
+ varying vec3 vW; varying vec2 vUv;
+ float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+ float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }`;
+const FRESH_VERT = `varying vec3 vW; varying vec2 vUv;
+ void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz;
+  gl_Position=projectionMatrix*viewMatrix*w; }`;
+{ // calm lake disc in the island bowl
+  const lake = new THREE.Mesh(
+    new THREE.CircleGeometry(LAKE_R*.92, 40).rotateX(-Math.PI/2),
+    new THREE.ShaderMaterial({transparent:true, uniforms:freshUni,
+     vertexShader:FRESH_VERT,
+     fragmentShader:FRESH_FRAG_HEAD + `
+     void main(){
+      vec2 p=vW.xz;
+      float r=length(vUv-.5)*2.;
+      float n1=noise(p*.35+uTime*.05), n2=noise(p*.9-uTime*.04);
+      vec3 N=normalize(vec3((n1-.5)*.22,1.,(n2-.5)*.22));
+      vec3 V=normalize(cameraPosition-vW);
+      float fres=pow(1.-max(dot(N,V),0.),3.);
+      vec3 col=mix(vec3(.06,.45,.50), vec3(.30,.85,.80), smoothstep(.15,.95,r));
+      col=mix(col,uSky,fres*.5);
+      vec3 H=normalize(V+uSun);
+      col+=uSunCol*pow(max(dot(N,H),0.),240.)*2.2;
+      col+=uSunCol*pow(max(dot(N,H),0.),30.)*.14;
+      // shore foam lace, gentle wash
+      float lace=smoothstep(.80,.97,r)*smoothstep(.45,.85,noise(p*1.7+uTime*.15));
+      lace+=smoothstep(.93,.995,r)*.5*(.5+.5*sin(uTime*1.2+r*22.));
+      col=mix(col,vec3(.97),clamp(lace,0.,1.)*.8);
+      gl_FragColor=vec4(col, mix(.94,.55,smoothstep(.9,1.,r)));
+     }`}));
+  lake.position.set(LAKE.x, LAKE_Y, LAKE.y); lake.renderOrder=2; scene.add(lake);
+  // palms around the lake shore, leaving the river exit open
+  for(let i=0;i<10;i++){
+    const a=i/10*Math.PI*2+.3;
+    if(Math.abs(((a-Math.atan2(RIVER_DIR.y,RIVER_DIR.x)+Math.PI*3)%(Math.PI*2))-Math.PI)<.55) continue;
+    const x=LAKE.x+Math.cos(a)*(LAKE_R+2.5), z=LAKE.y+Math.sin(a)*(LAKE_R+2.5);
+    if(terrainH(x,z)>LAKE_Y-.4) palm(x,z,.85+Math.random()*.5);
+  }
+}
+{ // river ribbon: lake -> beach -> sea, foam streaks flowing downstream
+  const rows=[];
+  for(let i=0;i<RIVER_PTS.length-1;i++){
+    const a=RIVER_PTS[i], b=RIVER_PTS[i+1];
+    for(let k=0;k<4;k++){ const f=k/4;
+      rows.push({s:a.s+(b.s-a.s)*f, x:a.x+(b.x-a.x)*f, z:a.z+(b.z-a.z)*f,
+                 floor:a.floor+(b.floor-a.floor)*f, w:a.w+(b.w-a.w)*f});
+    }
+  }
+  rows.push(RIVER_PTS[RIVER_PTS.length-1]);
+  const verts=[], uvs=[], idx=[];
+  rows.forEach((p,i)=>{
+    const q=rows[Math.min(i+1,rows.length-1)], o=rows[Math.max(i-1,0)];
+    let tx=q.x-o.x, tz=q.z-o.z; const tl=Math.hypot(tx,tz)||1; tx/=tl; tz/=tl;
+    const hw=p.w*.80, y=Math.max(p.floor+.55,.10);
+    verts.push(p.x-tz*hw,y,p.z+tx*hw,  p.x+tz*hw,y,p.z-tx*hw);
+    uvs.push(0,p.s*16, 1,p.s*16);
+    if(i<rows.length-1){ const a=i*2; idx.push(a,a+2,a+1, a+1,a+2,a+3); }
+  });
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const river=new THREE.Mesh(g,new THREE.ShaderMaterial({transparent:true,
+    side:THREE.DoubleSide, uniforms:freshUni, vertexShader:FRESH_VERT,
+    fragmentShader:FRESH_FRAG_HEAD + `
+     void main(){
+      float u=vUv.x, v=vUv.y;               // v grows downstream (lake -> sea)
+      float flow=noise(vec2(u*5., v*1.1-uTime*1.5));
+      float flow2=noise(vec2(u*11.+7., v*2.6-uTime*2.6));
+      vec3 N=normalize(vec3((flow-.5)*.5,1.,(flow2-.5)*.45));
+      vec3 V=normalize(cameraPosition-vW);
+      float fres=pow(1.-max(dot(N,V),0.),3.);
+      vec3 col=mix(vec3(.07,.42,.50), vec3(.24,.72,.70), flow*.7);
+      col=mix(col,uSky,fres*.45);
+      vec3 H=normalize(V+uSun);
+      col+=uSunCol*pow(max(dot(N,H),0.),220.)*2.0;
+      // white streaks racing downstream + foam along both banks
+      float streak=smoothstep(.68,.92,noise(vec2(u*7., v*.85-uTime*1.9)));
+      float bank=smoothstep(.30,.5,abs(u-.5))*smoothstep(.35,.8,noise(vec2(u*9.,v*3.-uTime*2.2)));
+      // extra foam at the waterfall step and the mouth
+      float falls=smoothstep(11.9,12.9,v)*(1.-smoothstep(13.4,14.6,v));
+      float mouth=smoothstep(14.2,15.8,v);
+      float foam=clamp(streak*.55+bank*.7+falls*.85+mouth*.6,0.,1.);
+      col=mix(col,vec3(.97),foam*.85);
+      float edge=1.-smoothstep(.46,.5,abs(u-.5));
+      gl_FragColor=vec4(col, .92*edge+.25*(1.-edge));
+     }`}));
+  river.renderOrder=2; scene.add(river);
+  // foam pools where the falls land and where the river meets the sea
+  const fallsPt=RIVER_PTS[Math.round(.865*40)], mouthPt=RIVER_PTS[Math.round(.95*40)];
+  [[fallsPt,9,7,Math.max(fallsPt.floor+.75,.22),.38],
+   [mouthPt,12,9,.20,.32]].forEach(([p,w,l,y,op])=>{
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(w,l).rotateX(-Math.PI/2),
+      new THREE.MeshBasicMaterial({map:foamTexture(),transparent:true,
+        depthWrite:false,opacity:op,side:THREE.DoubleSide}));
+    m.position.set(p.x,y,p.z);
+    m.rotation.y=-Math.atan2(RIVER_DIR.y,RIVER_DIR.x);
+    m.renderOrder=3; scene.add(m);
+  });
+  // boulders in and beside the river
+  for(let i=0;i<12;i++){
+    const p=RIVER_PTS[6+Math.floor(Math.random()*30)];
+    const side=Math.random()<.5?-1:1;
+    const x=p.x-RIVER_DIR.y*side*(p.w*.75+Math.random()*1.6);
+    const z=p.z+RIVER_DIR.x*side*(p.w*.75+Math.random()*1.6);
+    const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.55+Math.random()*.95,0),rockMat);
+    rock.position.set(x,Math.max(terrainH(x,z),p.floor+.35),z);
+    rock.rotation.set(Math.random()*3,Math.random()*3,0); scene.add(rock);
+  }
 }
 
 // ---------- galleon ----------
