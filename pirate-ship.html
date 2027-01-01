@@ -5,24 +5,30 @@
 <style>
  html,body{margin:0;height:100%;overflow:hidden;background:#87b5d6;font-family:system-ui,sans-serif}
  canvas{display:block;touch-action:none}
- #ui{position:fixed;left:10px;top:10px;z-index:5;color:#fff;text-shadow:0 1px 3px #0008}
- #ui h1{font-size:18px;margin:0 0 2px} #ui p{margin:0;font-size:12px;opacity:.92}
- #panel{position:fixed;right:10px;top:10px;z-index:5;background:rgba(20,16,10,.55);color:#ffe9c4;
-   border:1px solid #c9a45c88;border-radius:10px;padding:8px 12px;text-align:center;min-width:92px}
- #panel b{font-size:15px} #panel span{display:block;font-size:12px}
- #controls{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:5;display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
- button{background:rgba(30,22,12,.72);color:#ffe9c4;border:1px solid #c9a45c;border-radius:999px;
-   padding:10px 16px;font-size:15px;cursor:pointer} button:active{background:#6b4a1e}
- #hint{position:fixed;left:10px;bottom:12px;z-index:5;color:#fff;font-size:12px;text-shadow:0 1px 3px #0009}
+ #ui{position:fixed;left:10px;top:8px;z-index:5;color:#fff;text-shadow:0 1px 3px #0008;pointer-events:none}
+ #ui h1{font-size:15px;margin:0} #ui p{margin:1px 0 0;font-size:11px;opacity:.9}
+ #panel{position:fixed;right:10px;top:8px;z-index:5;background:rgba(20,16,10,.45);color:#ffe9c4;
+   border:1px solid #c9a45c66;border-radius:9px;padding:5px 9px;text-align:center;min-width:66px;pointer-events:none}
+ #panel b{font-size:13px} #panel span{display:block;font-size:11px;line-height:1.25}
+ #controls{position:fixed;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom));
+   z-index:5;display:flex;gap:6px;flex-wrap:nowrap;justify-content:space-between;align-items:center}
+ #controls .grp{display:flex;gap:6px}
+ button{background:rgba(30,22,12,.58);color:#ffe9c4;border:1px solid #c9a45c99;border-radius:999px;
+   padding:8px 12px;font-size:13px;cursor:pointer;white-space:nowrap} button:active{background:#6b4a1e}
+ #hint{position:fixed;left:10px;bottom:52px;z-index:5;color:#fff;font-size:11px;text-shadow:0 1px 3px #0009;pointer-events:none}
+ @media (max-width:700px){
+   #ui h1{font-size:13px} #ui p{display:none} #hint{display:none}
+   button{padding:8px 10px;font-size:12.5px}
+ }
 </style>
 <script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
 </head><body>
 <div id="ui"><h1>🏴‍☠️ Pirate Galleon</h1><p>Drag to look around · pinch / wheel to zoom</p></div>
 <div id="panel"><b>galleon</b><span id="knots">0.0 kn</span><span>pirate</span></div>
 <div id="controls">
- <button id="sailDown">⛵ Sail −</button><button id="sailUp">Sail + ⛵</button>
- <button id="turnL">◀ Port</button><button id="turnR">Starboard ▶</button>
- <button id="skyBtn">🌅 Sunset</button>
+ <div class="grp"><button id="turnL">◀ Port</button><button id="turnR">Starboard ▶</button></div>
+ <div class="grp"><button id="sailDown">Sail −</button><button id="sailUp">Sail +</button>
+ <button id="skyBtn">🌅</button></div>
 </div>
 <div id="hint">W/S speed · A/D turn</div>
 <script type="module">
@@ -36,7 +42,7 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xc7d9e2, 180, 620);
 const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, .1, 1500);
 
-const hemi = new THREE.HemisphereLight(0xbfe0ff, 0x8a7a55, .95); scene.add(hemi);
+const hemi = new THREE.HemisphereLight(0xbfe0ff, 0x9a8a65, 1.2); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2d8, 2.2); sun.position.set(120,90,40); scene.add(sun);
 
 // ---------- sky dome ----------
@@ -173,7 +179,7 @@ const water = new THREE.Mesh(
     lace+=smoothstep(.86,.99,wash)*smoothstep(74.,88.,shore)*(1.-smoothstep(88.,98.,shore))*.42*(.4+.6*noise((p-flow)*3.1));
     lace+=bandFoam*.30;
     col=mix(col,vec3(.97),clamp(lace,0.,1.)*.85);
-    float alpha=mix(.93,.78,pow(shallow,2.));
+    float alpha=mix(.97,.84,pow(shallow,2.));
     gl_FragColor=vec4(col,alpha);
    }`}));
 water.renderOrder=1; scene.add(water);
@@ -368,7 +374,7 @@ const FRESH_VERT = `varying vec3 vW; varying vec2 vUv;
       // extra foam at the waterfall step and the mouth
       float falls=smoothstep(11.9,12.9,v)*(1.-smoothstep(13.4,14.6,v));
       float mouth=smoothstep(14.2,15.8,v);
-      float foam=clamp(streak*.55+bank*.7+falls*.85+mouth*.6,0.,1.);
+      float foam=clamp(streak*.5+bank*.6+falls*.35+mouth*.25,0.,1.);
       col=mix(col,vec3(.97),foam*.85);
       float edge=1.-smoothstep(.46,.5,abs(u-.5));
       gl_FragColor=vec4(col, .92*edge+.25*(1.-edge));
@@ -376,8 +382,8 @@ const FRESH_VERT = `varying vec3 vW; varying vec2 vUv;
   river.renderOrder=2; scene.add(river);
   // foam pools where the falls land and where the river meets the sea
   const fallsPt=RIVER_PTS[Math.round(.865*40)], mouthPt=RIVER_PTS[Math.round(.95*40)];
-  [[fallsPt,9,7,Math.max(fallsPt.floor+.75,.22),.38],
-   [mouthPt,12,9,.20,.32]].forEach(([p,w,l,y,op])=>{
+  [[fallsPt,5.5,4.2,Math.max(fallsPt.floor+.75,.22),.08],
+   [mouthPt,6.5,5,.20,.07]].forEach(([p,w,l,y,op])=>{
     const m=new THREE.Mesh(new THREE.PlaneGeometry(w,l).rotateX(-Math.PI/2),
       new THREE.MeshBasicMaterial({map:foamTexture(),transparent:true,
         depthWrite:false,opacity:op,side:THREE.DoubleSide}));
@@ -399,7 +405,26 @@ const FRESH_VERT = `varying vec3 vW; varying vec2 vUv;
 
 // ---------- galleon ----------
 const ship=new THREE.Group(); scene.add(ship);
-const hullMat=new THREE.MeshStandardMaterial({color:0x4a3420,roughness:.82});
+function hullTexture(){ // dark planks, gold trim line near deck, black wale band
+  const c=document.createElement('canvas'); c.width=512; c.height=256;
+  const x=c.getContext('2d');
+  x.fillStyle='#5d422a'; x.fillRect(0,0,512,256);
+  for(let r=0;r<16;r++){ // plank rows with slight tone shifts
+    x.fillStyle=`rgba(${30+Math.random()*40|0},${18+Math.random()*24|0},8,${.16+Math.random()*.2})`;
+    x.fillRect(0,r*16,512,16);
+    x.fillStyle='rgba(12,7,3,.85)'; x.fillRect(0,r*16,512,2);
+    x.fillStyle='rgba(12,7,3,.5)';
+    x.fillRect((r*173)%512,r*16,2,16); x.fillRect((r*173+256)%512,r*16,2,16);
+  }
+  for(let i=0;i<2600;i++){ x.fillStyle=`rgba(20,12,5,${Math.random()*.18})`;
+    x.fillRect(Math.random()*512,Math.random()*256,6+Math.random()*22,1); }
+  // v runs deck->keel->deck, so trim near both canvas edges, dark band below it
+  x.fillStyle='#a87f3e'; x.fillRect(0,10,512,7); x.fillRect(0,239,512,7);
+  x.fillStyle='#1d130a'; x.fillRect(0,24,512,20); x.fillRect(0,212,512,20);
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+const hullMat=new THREE.MeshStandardMaterial({map:hullTexture(),roughness:.85,emissive:0x20140a});
 const darkWood=new THREE.MeshStandardMaterial({color:0x2b1f13,roughness:.9});
 const trimMat=new THREE.MeshStandardMaterial({color:0x8a6a35,roughness:.6});
 { // lofted hull: sections bow(+z) to stern(-z)
@@ -408,11 +433,12 @@ const trimMat=new THREE.MeshStandardMaterial({color:0x8a6a35,roughness:.6});
     [-6,2.9,3.1,-1.5],[-9.5,2.45,3.9,.7],[-11,2.2,4.6,2.3]];
   const ring=[]; // cross-section points (x,y) starboard deck->keel->port deck
   const prof=[[1,1],[1,.55],[.92,.05],[.62,-.55],[0,-1],[-.62,-.55],[-.92,.05],[-1,.55],[-1,1]];
-  const verts=[], idx=[];
-  secs.forEach(([z,w,dy,ky])=>{
-    prof.forEach(([px,py])=>{
-      const y = py>=0 ? ky+(dy-ky)*(.5+py*.5) : ky+(dy-ky)*(.5+py*.5);
+  const verts=[], uvs=[], idx=[];
+  secs.forEach(([z,w,dy,ky],si)=>{
+    prof.forEach(([px,py],ri)=>{
+      const y = ky+(dy-ky)*(.5+py*.5);
       verts.push(px*w, y, z);
+      uvs.push(si*.85, ri/(prof.length-1));
     });
   });
   const R=prof.length;
@@ -421,22 +447,30 @@ const trimMat=new THREE.MeshStandardMaterial({color:0x8a6a35,roughness:.6});
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
   g.setIndex(idx); g.computeVertexNormals();
   ship.add(new THREE.Mesh(g,hullMat));
   // deck
-  const deck=new THREE.Mesh(new THREE.BoxGeometry(4.5,.25,16.5),darkWood);
-  deck.position.set(0,3.02,-.5); ship.add(deck);
-  // gold stripe + stern castle + forecastle
+  const deck=new THREE.Mesh(new THREE.BoxGeometry(4.1,.22,14.2),darkWood);
+  deck.position.set(0,2.98,-.6); ship.add(deck);
+  // flush gun ports midship only (nothing protrudes past the hull or below waterline)
+  const portMat=new THREE.MeshBasicMaterial({color:0x120c06});
   [-1,1].forEach(s=>{
-    const stripe=new THREE.Mesh(new THREE.BoxGeometry(.14,.4,17),trimMat);
-    stripe.position.set(s*2.92,2.45,-.5); ship.add(stripe);
-    for(let i=0;i<6;i++){ // cannons
-      const cn=new THREE.Mesh(new THREE.CylinderGeometry(.13,.17,1.0,7),
-        new THREE.MeshStandardMaterial({color:0x1c1c20,roughness:.5,metalness:.5}));
-      cn.rotation.z=Math.PI/2; cn.position.set(s*2.95,1.55,6-i*2.3); ship.add(cn);
+    for(let i=0;i<5;i++){
+      const z=4.6-i*2.3, hw=3.02-Math.abs(z)*.028;
+      const frame=new THREE.Mesh(new THREE.PlaneGeometry(.62,.62),trimMat);
+      frame.position.set(s*(hw+.015),1.98,z); frame.rotation.y=s*Math.PI/2; ship.add(frame);
+      const port=new THREE.Mesh(new THREE.PlaneGeometry(.46,.46),portMat);
+      port.position.set(s*(hw+.03),1.98,z); port.rotation.y=s*Math.PI/2; ship.add(port);
+    }
+    // rubbing strake following the hull taper in short segments
+    for(let i=0;i<6;i++){
+      const z=6.4-i*2.55, hw=3.06-Math.abs(z)*.045;
+      const seg=new THREE.Mesh(new THREE.BoxGeometry(.1,.22,2.6),darkWood);
+      seg.position.set(s*hw,2.32,z); seg.rotation.y=s*Math.sign(z)*.055; ship.add(seg);
     }
   });
-  const stern=new THREE.Mesh(new THREE.BoxGeometry(4.6,2.2,3.6),hullMat);
+  const stern=new THREE.Mesh(new THREE.BoxGeometry(4.4,2.2,3.6),hullMat);
   stern.position.set(0,4.6,-9.2); ship.add(stern);
   const sternTop=new THREE.Mesh(new THREE.BoxGeometry(4.0,1.5,2.8),darkWood);
   sternTop.position.set(0,6.2,-9.6); ship.add(sternTop);
@@ -457,14 +491,14 @@ const trimMat=new THREE.MeshStandardMaterial({color:0x8a6a35,roughness:.6});
     l.position.set(x,6.1,-11.1); ship.add(l);
   });
 }
-const sailMat=new THREE.MeshLambertMaterial({map:sailTexture(false),side:THREE.DoubleSide,emissive:0x554a33});
-const skullMat=new THREE.MeshLambertMaterial({map:sailTexture(true),side:THREE.DoubleSide,emissive:0x554a33});
+const sailMat=new THREE.MeshLambertMaterial({map:sailTexture(false),side:THREE.DoubleSide,emissive:0x6f6248});
+const skullMat=new THREE.MeshLambertMaterial({map:sailTexture(true),side:THREE.DoubleSide,emissive:0x6f6248});
 const rigPts=[];
 function sail(w,h,mat){
   const g=new THREE.PlaneGeometry(w,h,8,6), p=g.attributes.position;
   for(let i=0;i<p.count;i++){
     const px=p.getX(i)/w+.5, py=p.getY(i)/h+.5;
-    p.setZ(i, Math.sin(px*Math.PI)*Math.sin(py*Math.PI)*.85); // belly
+    p.setZ(i, Math.sin(px*Math.PI)*Math.sin(py*Math.PI)*1.35); // belly
   }
   g.computeVertexNormals();
   return new THREE.Mesh(g,mat);
@@ -477,7 +511,7 @@ function mast(z,height,sails){
     y-=h/2+.35;
     const yard=new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,w+.8,6),darkWood);
     yard.rotation.z=Math.PI/2; yard.position.set(0,y+h/2,z); ship.add(yard);
-    const s=sail(w,h,skull?skullMat:sailMat); s.position.set(0,y,z+.15); ship.add(s);
+    const s=sail(w,h,skull?skullMat:sailMat); s.position.set(0,y,z+.15); s.rotation.y=.10; ship.add(s);
     rigPts.push(-w/2,y+h/2,z, -2.6,3.2,z-2.5,  w/2,y+h/2,z, 2.6,3.2,z-2.5);
     y-=h/2;
   });
@@ -496,7 +530,7 @@ const topMiz =mast(-7.6,12,[[4.6,3.0,false],[5.6,3.6,false]]);
               0,topMain,-.5, 0,topMiz,-7.6, 0,topMiz,-7.6, 0,6.8,-11);
   const rg=new THREE.BufferGeometry();
   rg.setAttribute('position',new THREE.Float32BufferAttribute(rigPts,3));
-  ship.add(new THREE.LineSegments(rg,new THREE.LineBasicMaterial({color:0x1a140d,transparent:true,opacity:.75})));
+  ship.add(new THREE.LineSegments(rg,new THREE.LineBasicMaterial({color:0x1a140d,transparent:true,opacity:.38})));
   const flag=new THREE.Mesh(new THREE.PlaneGeometry(1.9,1.05,6,1),
     new THREE.MeshBasicMaterial({map:sailTexture(true),side:THREE.DoubleSide,color:0xbbbbbb}));
   flag.position.set(.95,topMain+.4,-.5); flag.name='flag'; ship.add(flag);
@@ -534,16 +568,16 @@ function foamPlane(w,l,x,z,rotY,op){
 }
 // bow collar hugging the stem, V-streaks sweeping back-out along both hull sides,
 // thin waterline foam along the hull, churned foam at the stern
-const bowFoam=foamPlane(5.4,4.2,0,9.4,0,.5);
-const splashes=[-1,1].map(s=>foamPlane(2.6,7.6,s*2.35,7.2,-s*.36,.46));
-const sideFoam=[-1,1].map(s=>foamPlane(1.7,14,s*3.0,-.5,-s*.05,.34));
-const sternFoam=foamPlane(5.6,5.6,0,-11.7,0,.38);
+const bowFoam=foamPlane(5.0,3.8,0,9.4,0,.34);
+const splashes=[-1,1].map(s=>foamPlane(2.4,7.0,s*2.35,7.2,-s*.36,.32));
+const sideFoam=[-1,1].map(s=>foamPlane(1.5,13,s*3.0,-.5,-s*.05,.13));
+const sternFoam=foamPlane(5.2,5.2,0,-11.7,0,.26);
 
 // bow spray droplets
 const SPRAY_N=phone?80:140, sprayData=[];
 const sprayGeo=new THREE.BufferGeometry();
 sprayGeo.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(SPRAY_N*3),3));
-const sprayMat=new THREE.PointsMaterial({size:.6,map:sprayTexture(),transparent:true,
+const sprayMat=new THREE.PointsMaterial({size:.45,map:sprayTexture(),transparent:true,
   depthWrite:false,opacity:0,sizeAttenuation:true});
 const spray=new THREE.Points(sprayGeo,sprayMat);
 spray.frustumCulled=false; spray.renderOrder=4; splashGroup.add(spray);
@@ -573,7 +607,7 @@ for(let i=0;i<7;i++){
 // ---------- state, controls ----------
 let heading=-1.05, speed=3.4, targetSpeed=3.4;   // units/s, ~knots shown x2.4
 ship.position.set(22,0,38);
-let yaw=2.35, pitch=.28, dist=50;
+let yaw=1.85, pitch=.23, dist=innerWidth<innerHeight?56:44;
 const pointers=new Map(); let pinch=0, lx=0, ly=0;
 const el=renderer.domElement;
 el.addEventListener('pointerdown',e=>{
@@ -607,7 +641,7 @@ document.getElementById('turnL').onclick=()=>turnTap=.5;
 document.getElementById('turnR').onclick=()=>turnTap=-.5;
 let sunset=false;
 document.getElementById('skyBtn').onclick=e=>{
-  sunset=!sunset; e.target.textContent=sunset?'☀️ Day':'🌅 Sunset';
+  sunset=!sunset; e.target.textContent=sunset?'☀️':'🌅';
   if(sunset){
     skyUni.top.value.set(0x4a5f8a); skyUni.mid.value.set(0xe8a06a); skyUni.bot.value.set(0xffc98a);
     skyUni.sunCol.value.set(0xffb36b); waterUni.uSunCol.value.set(0xffb36b);
@@ -617,7 +651,7 @@ document.getElementById('skyBtn').onclick=e=>{
     skyUni.top.value.set(0x5f9fd0); skyUni.mid.value.set(0xcfe4ee); skyUni.bot.value.set(0xe6ead9);
     skyUni.sunCol.value.set(0xfff3d0); waterUni.uSunCol.value.set(0xfff3d0);
     waterUni.uSky.value.set(0x9fc6dd); sun.color.set(0xfff2d8); sun.intensity=2.2;
-    hemi.intensity=.95; scene.fog.color.set(0xc7d9e2);
+    hemi.intensity=1.2; scene.fog.color.set(0xc7d9e2);
   }
 };
 addEventListener('resize',()=>{
@@ -669,9 +703,9 @@ function animate(){
   sideFoam.forEach(s=>{ s.material.opacity=s.userData.baseOp*(.35+.65*foamOn); });
   sternFoam.material.opacity=sternFoam.userData.baseOp*foamOn*(.85+.15*Math.sin(t*3.7));
   sternFoam.scale.set(.8+.3*sp,1,.8+.35*sp);
-  wakeUni.uOpacity.value=.05+.26*foamOn;
+  wakeUni.uOpacity.value=.03+.15*foamOn;
   // spray droplets thrown off both sides of the bow
-  sprayMat.opacity=.75*foamOn;
+  sprayMat.opacity=.5*foamOn;
   if(foamOn>.02){
     const spp=sprayGeo.attributes.position, spF=.45+.75*sp;
     for(let i=0;i<SPRAY_N;i++){
@@ -725,7 +759,7 @@ function animate(){
   sky.position.copy(camera.position);
   renderer.render(scene,camera);
 }
-camera.position.set(70,24,80); camTarget.set(22,5.5,38);
+camera.position.set(60,30,70); camTarget.set(22,5.5,38);
 for(let i=0;i<WAKE_N;i++) wakePts.push({
   x:ship.position.x-Math.sin(heading)*(11+i*.28),
   z:ship.position.z-Math.cos(heading)*(11+i*.28),
