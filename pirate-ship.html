@@ -166,18 +166,49 @@ function makeWaterTex(){
 const waterUni = { uTime:{value:0}, uSun:{value:skyUni.sunDir.value},
   uIsl:{value:ISL}, uSunCol:{value:new THREE.Color(0xffb36b)},
   uSky:{value:new THREE.Color(0xd9906a)}, uNrm:{value:makeWaterTex()},
-  uEvening:{value:1} };
+  uEvening:{value:1}, uShip:{value:new THREE.Vector4(22,38,-1.05,3.4)} };
+// Boat Rally wake(), verbatim formulas in ship-scaled coords (galleon ~3.2x their boat):
+// x: height, y: foam amount, z: churn. Straight behind heading (theirs follows a path texture).
+const WAKE_GLSL = `uniform vec4 uShip;
+ vec3 wake(vec2 p){
+  vec2 rel=p-uShip.xy;
+  vec2 fwd=vec2(sin(uShip.z),cos(uShip.z)), side=vec2(cos(uShip.z),-sin(uShip.z));
+  float x=dot(rel,side)/3.2, s=(-dot(rel,fwd)-10.7)/3.2;
+  vec3 r=vec3(0);
+  if(s<-5.6||s>170.) return r;
+  float a=abs(x), b=max(s+4.2,0.), A=.95+.235*b;
+  if(a>A+3.) return r;
+  float w=.22+.030*b, arm=exp(-pow((a-A)/w,2.)), dk=exp(-b/52.);
+  r.x+=arm*.30*dk*smoothstep(0.,2.5,b);
+  r.x-=exp(-pow((a-A+w*2.3)/(w*1.4),2.))*.13*dk*smoothstep(0.,3.,b);
+  r.x+=sin(b*.9-a*2.6)*smoothstep(A,A*.35,a)*.035*exp(-b/40.)*smoothstep(3.,12.,b);
+  r.y+=exp(-pow((a-A+.12*w)/(w*1.15),2.))*(.80*exp(-b/20.)+.16*exp(-b/80.))*smoothstep(0.,1.2,b);
+  if(s>-.4){
+    float W=.62+.030*s+.18*sqrt(max(s,0.)), c=exp(-pow(a/W,2.));
+    r.x+=c*.34*exp(-pow((s-3.6)/2.6,2.))*smoothstep(.7,2.6,s)-c*.16*exp(-pow(s/1.2,2.));
+    r.y+=c*(.95*exp(-s/7.)+.40*exp(-s/45.));
+    r.z+=c*exp(-s/30.);
+    r.y+=exp(-pow((a-W*1.05)/(.16+.02*s),2.))*.55*exp(-s/36.);
+  }
+  r.y=min(r.y,1.25);
+  float spdF=clamp(uShip.w/5.5,0.,1.25);
+  return vec3(r.x*1.6,r.y,r.z)*spdF;
+ }`;
 const water = new THREE.Mesh(
-  new THREE.PlaneGeometry(1400,1400, phone?64:96, phone?64:96).rotateX(-Math.PI/2),
+  new THREE.PlaneGeometry(920,920, phone?180:260, phone?180:260).rotateX(-Math.PI/2),
   new THREE.ShaderMaterial({ transparent:true, uniforms:waterUni,
   vertexShader:`uniform float uTime; uniform vec2 uIsl; varying vec3 vW;
+   ${WAKE_GLSL}
    void main(){ vec4 w=modelMatrix*vec4(position,1.);
     float d=length(uIsl-w.xz);
-    w.y += .045*(sin(w.x*.9+w.z*.5+uTime*1.5)+sin(w.z*.8-w.x*.35-uTime*1.2))
-         + sin(d*.12+uTime*1.1)*.10;
+    float dc=distance(w.xz,cameraPosition.xz);
+    if(dc<170.) w.y += .045*(sin(w.x*.9+w.z*.5+uTime*1.5)+sin(w.z*.8-w.x*.35-uTime*1.2));
+    w.y += sin(d*.12+uTime*1.1)*.07;
+    if(dc<210.) w.y += wake(w.xz).x*.8*smoothstep(210.,120.,dc);
     vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
   fragmentShader:`uniform float uTime,uEvening; uniform vec3 uSun,uSunCol,uSky;
    uniform vec2 uIsl; uniform sampler2D uNrm; varying vec3 vW;
+   ${WAKE_GLSL}
    float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
    float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
@@ -210,6 +241,8 @@ const water = new THREE.Mesh(
           +(E.xy-.5)*.20*smoothstep(40.,6.,dist);
     float calm=mix(1.,.55,smoothstep(.40,.62,vn(p*.045+uTime*.02)));
     g*=calm*.48;
+    vec3 wk=wake(p);
+    g+=wk.z*(vec2(fb(p*.81+uTime*.4),fb(p*.81+9.-uTime*.3))-.5)*1.15;
     vec3 n=normalize(vec3(g.x,1.,g.y));
     float fa=1./(1.+dist*.012);
     vec3 nf=normalize(vec3(g.x*fa,1.,g.y*fa));
@@ -237,13 +270,13 @@ const water = new THREE.Mesh(
     float hf=.02+.98*pow(1.-max(dot(h,v),0.),5.);
     c+=min(Dg*hf*.16,2.2)*sunC()*sh*mix(.35,1.,uEvening);
     // subsurface crest glow toward sun
-    float cr=clamp(hv*1.4+.35,0.,1.);
+    float cr=clamp(wk.x*1.3+hv*1.4+.35,0.,1.);
     float bk=pow(max(dot(-v,normalize(uSun+vec3(0.,.1,0.))),0.),3.);
     c+=vec3(.05,.42,.34)*cr*(.25+bk)*.55;
     // foam: broken cells at shore + sparse crest foam, their foam colour
     float ba=smoothstep(96.,80.,shore)*.8;
     float crest=smoothstep(.72,.95,fb(p*.35-uTime*.06))*.25;
-    float f=ba+crest;
+    float f=wk.y*1.15+ba+crest;
     if(f>.02){
       float t=texture2D(uNrm,p*vec2(.26,.15)+n.xz*.05).a;
       float t2=texture2D(uNrm,(RT*p)*.47+.4+n.xz*.04).a;
@@ -255,10 +288,13 @@ const water = new THREE.Mesh(
       float thick=smoothstep(th+.05,th+.55,m);
       k*=mix(smoothstep(.42,.62,t3+(f-.5)*.35),1.,thick*.8);
       float lt=mix(.62,1.05,thick)*(.80+.40*t3);
+      float ae=clamp(wk.y*.75+wk.z*.35,0.,.62)*(.5+.5*lo);
+      c=mix(c,vec3(.13,.31,.31)*(hemi+sunC()*.20*sh),ae);
       vec3 fc=vec3(.80,.84,.86)*lt*(hemi+sunC()*.3183*.62*sh);
       c=mix(c,fc,clamp(k,0.,1.)*.9);
     }
     c=max(c,vec3(.010,.046,.052));
+    c=mix(c,uSky,smoothstep(210.,600.,dist)*.92); // horizon fog, hides plane edge
     gl_FragColor=vec4(c,.97);
    }`}));
 water.renderOrder=1; scene.add(water);
@@ -618,24 +654,6 @@ const topMiz =mast(-7.6,12,[[4.6,3.0,false],[5.6,3.6,false]]);
 // ---------- wake + bow splash ----------
 // Foam lives in its own group that follows ship position/heading only (no bob/roll),
 // so it stays glued to the sea surface at the hull waterline.
-const WAKE_N=80, wakePts=[];
-const wakeGeo=new THREE.BufferGeometry();
-wakeGeo.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(WAKE_N*2*3),3));
-wakeGeo.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(WAKE_N*2*2),2));
-wakeGeo.setAttribute('aFade',new THREE.Float32BufferAttribute(new Float32Array(WAKE_N*2),1));
-{ const idx=[]; for(let i=0;i<WAKE_N-1;i++){const a=i*2;idx.push(a,a+2,a+1,a+1,a+2,a+3);} wakeGeo.setIndex(idx); }
-const wakeUni={uMap:{value:wakeTexture()},uOpacity:{value:.5}};
-const wake=new THREE.Mesh(wakeGeo,new THREE.ShaderMaterial({transparent:true,depthWrite:false,
-  side:THREE.DoubleSide,uniforms:wakeUni,
-  vertexShader:`attribute float aFade; varying vec2 vUv; varying float vFade;
-   void main(){ vUv=uv; vFade=aFade;
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader:`uniform sampler2D uMap; uniform float uOpacity;
-   varying vec2 vUv; varying float vFade;
-   void main(){ float a=texture2D(uMap,vUv).a*vFade*uOpacity;
-    if(a<.004) discard; gl_FragColor=vec4(1.,1.,1.,a); }`}));
-wake.frustumCulled=false; wake.renderOrder=3; scene.add(wake);
-
 const splashGroup=new THREE.Group(); scene.add(splashGroup);
 const splashTex=foamTexture();
 function foamPlane(w,l,x,z,rotY,op){
@@ -647,28 +665,112 @@ function foamPlane(w,l,x,z,rotY,op){
 }
 // bow collar hugging the stem, V-streaks sweeping back-out along both hull sides,
 // thin waterline foam along the hull, churned foam at the stern
-const bowFoam=foamPlane(5.0,3.8,0,9.4,0,.34);
-const splashes=[-1,1].map(s=>foamPlane(2.4,7.0,s*2.35,7.2,-s*.36,.32));
+const bowFoam=foamPlane(5.0,3.8,0,9.4,0,.20);
+const splashes=[-1,1].map(s=>foamPlane(2.4,7.0,s*2.35,7.2,-s*.36,.18));
 const sideFoam=[-1,1].map(s=>foamPlane(1.5,13,s*3.0,-.5,-s*.05,.13));
-const sternFoam=foamPlane(5.2,5.2,0,-11.7,0,.26);
+const sternFoam=foamPlane(5.2,5.2,0,-11.7,0,.15);
 
-// bow spray droplets
-const SPRAY_N=phone?80:140, sprayData=[];
-const sprayGeo=new THREE.BufferGeometry();
-sprayGeo.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(SPRAY_N*3),3));
-const sprayMat=new THREE.PointsMaterial({size:.45,map:sprayTexture(),transparent:true,
-  depthWrite:false,opacity:0,sizeAttenuation:true});
-const spray=new THREE.Points(sprayGeo,sprayMat);
-spray.frustumCulled=false; spray.renderOrder=4; splashGroup.add(spray);
-function respawnSpray(d,spF){
-  const s=Math.random()<.5?-1:1;
-  d.x=s*(1.0+Math.random()*.8); d.y=.2; d.z=10.0-Math.random()*1.8;
-  d.vx=s*(1.1+Math.random()*1.7)*spF; d.vy=(1.5+Math.random()*2.3)*spF;
-  d.vz=-(2.2+Math.random()*3.2)*spF;
-  d.age=0; d.life=.5+Math.random()*.45;
+
+// ---------- spray particles (Boat Rally system, light port) ----------
+// Theirs: per boat 1100 droplets + 110 mist on phone, analytic ballistic cycle,
+// life .78s droplets / 1.05s mist, gravity 9.8 (mist 4.4), 40% stern / 60% bow-side
+// spawn (mist 55% stern), velocity-stretched billboards, opacity (1-(age/life)^4).
+// Ours: one galleon, counts capped for Itel/Celeron, spawn scaled to hull.
+const DROP_N=phone?700:1600, MIST_N=phone?90:200, PART_N=DROP_N+MIST_N;
+const partGeo=new THREE.InstancedBufferGeometry();
+{
+  const quad=new THREE.PlaneGeometry(1,1);
+  partGeo.index=quad.index;
+  partGeo.setAttribute('position',quad.attributes.position);
+  partGeo.instanceCount=PART_N;
 }
-for(let i=0;i<SPRAY_N;i++){ const d={}; respawnSpray(d,1); d.age=Math.random()*d.life; sprayData.push(d); }
-
+const iA=new THREE.InstancedBufferAttribute(new Float32Array(PART_N*4),4);
+const iV=new THREE.InstancedBufferAttribute(new Float32Array(PART_N*4),4);
+iA.setUsage(THREE.DynamicDrawUsage); iV.setUsage(THREE.DynamicDrawUsage);
+partGeo.setAttribute('iA',iA); partGeo.setAttribute('iV',iV);
+const partMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,
+  vertexShader:`attribute vec4 iA; attribute vec4 iV;
+   varying vec2 vQ; varying vec3 vW; varying float vK,vO;
+   void main(){ vK=iV.w<0.?1.:0.; vO=abs(iV.w);
+    vec4 a=viewMatrix*vec4(iA.xyz,1.);
+    vec2 p=position.xy*2.;
+    if(vK<.5){ // droplet: stretch along view-space velocity, like theirs
+      vec3 b=(viewMatrix*vec4(iV.xyz,0.)).xyz;
+      vec2 d=(b.xy-a.xy/a.z*b.z)*.02;
+      float l=length(d); d=l>1e-5?d/l:vec2(0.,1.);
+      p=d*p.y*(iA.w+min(l,.16))+vec2(d.y,-d.x)*p.x*iA.w;
+    } else p*=iA.w;
+    a.xy+=p; vQ=position.xy*2.;
+    vW=(inverse(viewMatrix)*a).xyz;
+    vO*=smoothstep(1.2,2.6,-a.z);
+    gl_Position=iA.w>0.?projectionMatrix*a:vec4(2.,2.,2.,1.); }`,
+  fragmentShader:`varying vec2 vQ; varying vec3 vW; varying float vK,vO;
+   float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+   float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+     return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+   float fb(vec2 p){ return vn(p)*.55+vn(p*2.13+5.2)*.28+vn(p*4.41+9.7)*.17; }
+   void main(){ float r=dot(vQ,vQ); if(r>1.) discard;
+    float a;
+    if(vK>.5){ float n=fb(vQ*1.6+vW.xz*.22);
+      a=smoothstep(1.,0.,r)*smoothstep(.28,.75,n)*vO*smoothstep(.02,.45,vW.y);
+    } else a=vO*smoothstep(1.,.35,r);
+    if(a<.004) discard;
+    gl_FragColor=vec4(vec3(.93,.91,.88),a); }`});
+const particles=new THREE.Mesh(partGeo,partMat);
+particles.frustumCulled=false; particles.renderOrder=4; scene.add(particles);
+const partSeed=[];
+{
+  let seed=987654321;
+  const rnd=()=>{ seed=(seed*1103515245+12345)&0x7fffffff; return seed/0x7fffffff; };
+  for(let i=0;i<PART_N;i++){
+    const mist=i>=DROP_N;
+    partSeed.push({mist, stern:rnd()<(mist?.55:.40), side:rnd()<.5?-1:1,
+      r1:rnd(),r2:rnd(),r3:rnd(),r4:rnd(),r5:rnd(),r6:rnd(),
+      phase:rnd()*(mist?1.05:.78)});
+  }
+}
+function updateParticles(t,foamOn,sp){
+  const p=ship.position, fx=Math.sin(heading), fz=Math.cos(heading);
+  const sx=Math.cos(heading), sz=-Math.sin(heading);
+  const spF=.5+.7*sp;
+  for(let i=0;i<PART_N;i++){
+    const d=partSeed[i], life=d.mist?1.05:.78;
+    const age=(t+d.phase)%life, u=age/life;
+    let lx,lz,ly,vx,vy,vz;
+    if(d.stern){
+      lx=(d.r1-.5)*4.8; lz=-10.7-1.6*d.r2; ly=.15;
+      vx=((d.r3-.5)*6+(d.r4-.5)*2)*spF;
+      vy=((d.mist?1.1:1.5)+3.2*d.r2*d.r2*(1-Math.abs(d.r1-.5)))*spF;
+      vz=-(1+speed*.35*d.r5);
+    }else{
+      lz=-8.3+11.8*Math.pow(d.r1,.8);
+      const hw=3.0-Math.abs(lz)*.04;
+      lx=d.side*hw*.93; ly=.2;
+      vx=d.side*(2.2+5.5*d.r2*(d.mist?.75:1))*spF;
+      vy=(1.7+5.2*Math.pow(d.r3,1.5))*spF;
+      vz=-(1.5+speed*.3*d.r4);
+    }
+    const drag=1-.42*age;
+    const px=lx+vx*age*drag, pz=lz+vz*age;
+    const py=ly+vy*age-(d.mist?2.2:4.9)*age*age;
+    // emission point was behind the ship: leave particles behind as ship moves on
+    const wx=p.x+sx*px+fx*pz-fx*speed*age*.8;
+    const wz=p.z+sz*px+fz*pz-fz*speed*age*.8;
+    let size,op;
+    if(d.mist){
+      size=.5+2.4*u*(.5+d.r6);
+      op=-.15*Math.sin(Math.min(1,u)*Math.PI)*(.4+.6*d.r5)*foamOn;
+    }else{
+      size=.035+.11*Math.pow(d.r6,3)+(d.r6>.985?.07:0);
+      op=.70*(1-Math.pow(u,4))*foamOn;
+    }
+    if(py<.12) size=0;
+    iA.setXYZW(i,wx,Math.max(py,.02),wz,size);
+    iV.setXYZW(i, sx*vx+fx*(vz-speed*.8), vy-(d.mist?4.4:9.8)*age,
+                  sz*vx+fz*(vz-speed*.8), op);
+  }
+  iA.needsUpdate=true; iV.needsUpdate=true;
+}
 
 // ---------- procedural sight chunks: instanced trees + houses ----------
 // Boat Rally lesson: seeded chunks, generate in sight, delete behind camera.
@@ -836,6 +938,7 @@ function animate(){
   const dt=Math.min(clock.getDelta(),.05); t+=dt;
   updateScaler(dt); updateChunks(dt);
   waterUni.uTime.value=t;
+  waterUni.uShip.value.set(ship.position.x,ship.position.z,heading,speed);
   if(keys.w)targetSpeed=Math.min(9,targetSpeed+dt*4);
   if(keys.s)targetSpeed=Math.max(0,targetSpeed-dt*4);
   if(keys.a)heading+=dt*.32; if(keys.d)heading-=dt*.32;
@@ -873,44 +976,8 @@ function animate(){
   sideFoam.forEach(s=>{ s.material.opacity=s.userData.baseOp*(.35+.65*foamOn); });
   sternFoam.material.opacity=sternFoam.userData.baseOp*foamOn*(.85+.15*Math.sin(t*3.7));
   sternFoam.scale.set(.8+.3*sp,1,.8+.35*sp);
-  wakeUni.uOpacity.value=.03+.15*foamOn;
-  // spray droplets thrown off both sides of the bow
-  sprayMat.opacity=.5*foamOn;
-  if(foamOn>.02){
-    const spp=sprayGeo.attributes.position, spF=.45+.75*sp;
-    for(let i=0;i<SPRAY_N;i++){
-      const d=sprayData[i]; d.age+=dt;
-      if(d.age>d.life) respawnSpray(d,spF);
-      d.vy-=6.5*dt; d.x+=d.vx*dt; d.y+=d.vy*dt; d.z+=d.vz*dt;
-      if(d.y<.05){ d.y=.05; d.vy=0; }
-      spp.setXYZ(i,d.x,d.y,d.z);
-    }
-    spp.needsUpdate=true;
-  }
+  updateParticles(t,foamOn,sp);
   knotsEl.textContent=(speed*2.4).toFixed(1)+' kn';
-  // wake trail
-  wakeTimer-=dt;
-  if(wakeTimer<=0&&speed>.4){
-    wakeTimer=.08;
-    wakePts.unshift({x:p.x-Math.sin(heading)*11,z:p.z-Math.cos(heading)*11,
-                     hx:Math.cos(heading),hz:-Math.sin(heading)});
-    if(wakePts.length>WAKE_N)wakePts.pop();
-  }
-  const wp=wakeGeo.attributes.position, wu=wakeGeo.attributes.uv, wf=wakeGeo.attributes.aFade;
-  const raw=i=>wakePts[Math.min(i,wakePts.length-1)]||{x:p.x,z:p.z,hx:1,hz:0};
-  for(let i=0;i<WAKE_N;i++){
-    // neighbour-averaged centreline so the ribbon bends smoothly, no sawtooth
-    const a=raw(Math.max(i-1,0)), b=raw(i), c=raw(Math.min(i+1,WAKE_N-1));
-    const cx=(a.x+2*b.x+c.x)/4, cz=(a.z+2*b.z+c.z)/4;
-    let hx=b.hx, hz=b.hz; const hl=Math.hypot(hx,hz)||1; hx/=hl; hz/=hl;
-    const wdt=Math.min(2.0+i*.06,6.2);
-    wp.setXYZ(i*2,  cx-hx*wdt,.16,cz-hz*wdt);
-    wp.setXYZ(i*2+1,cx+hx*wdt,.16,cz+hz*wdt);
-    wu.setXY(i*2,0,i*.085); wu.setXY(i*2+1,1,i*.085);
-    const fade=Math.pow(1-i/(WAKE_N-1),1.35)*Math.min(1,.35+i*.3);
-    wf.setX(i*2,fade); wf.setX(i*2+1,fade);
-  }
-  wp.needsUpdate=true; wu.needsUpdate=true; wf.needsUpdate=true;
   // gulls circle the ship
   gulls.forEach(g=>{
     const u=g.userData, a=t*u.sp+u.ph;
@@ -930,9 +997,5 @@ function animate(){
   renderer.render(scene,camera);
 }
 camera.position.set(60,30,70); camTarget.set(22,5.5,38);
-for(let i=0;i<WAKE_N;i++) wakePts.push({
-  x:ship.position.x-Math.sin(heading)*(11+i*.28),
-  z:ship.position.z-Math.cos(heading)*(11+i*.28),
-  hx:Math.cos(heading), hz:-Math.sin(heading)});
 animate();
 </script></body></html>
