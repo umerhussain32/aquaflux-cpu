@@ -41,16 +41,16 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, phone?1:1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xc7d9e2, 180, 620);
+scene.fog = new THREE.Fog(0xd9a678, 180, 620);
 const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, .1, 1500);
 
-const hemi = new THREE.HemisphereLight(0xbfe0ff, 0x9a8a65, 1.2); scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff2d8, 2.2); sun.position.set(120,90,40); scene.add(sun);
+const hemi = new THREE.HemisphereLight(0xffd9b0, 0x3d5a52, .85); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffb36b, 2.4); sun.position.set(72,52,178); scene.add(sun);
 
 // ---------- sky dome ----------
-const skyUni = { top:{value:new THREE.Color(0x5f9fd0)}, mid:{value:new THREE.Color(0xcfe4ee)},
-  bot:{value:new THREE.Color(0xe6ead9)}, sunDir:{value:new THREE.Vector3(.75,.42,.25).normalize()},
-  sunCol:{value:new THREE.Color(0xfff3d0)} };
+const skyUni = { top:{value:new THREE.Color(0x2e4a78)}, mid:{value:new THREE.Color(0xc7a184)},
+  bot:{value:new THREE.Color(0xe8b088)}, sunDir:{value:new THREE.Vector3(.36,.262,.89).normalize()},
+  sunCol:{value:new THREE.Color(0xffc98a)} };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(900,24,14), new THREE.ShaderMaterial({
  side:THREE.BackSide, depthWrite:false, uniforms:skyUni,
  vertexShader:`varying vec3 vW; void main(){ vW=normalize(position);
@@ -130,80 +130,136 @@ function terrainH(x,z){
   scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors:true})));
 }
 
-// ---------- ocean ----------
+// ---------- ocean (Boat Rally water, light port) ----------
+// Procedural tileable normal+foam texture, generated like theirs (512 on phone).
+function makeWaterTex(){
+  const S=phone?512:1024, cv=document.createElement('canvas'); cv.width=cv.height=S;
+  const cx=cv.getContext('2d'), img=cx.createImageData(S,S);
+  const hash2=(x,y)=>{ let n=Math.sin(x*127.1+y*311.7)*43758.5453; return n-Math.floor(n); };
+  const pn=(x,y,per)=>{ // periodic value noise, tileable
+    const xi=Math.floor(x), yi=Math.floor(y), xf=x-xi, yf=y-yi;
+    const u=xf*xf*xf*(xf*(xf*6-15)+10), v=yf*yf*yf*(yf*(yf*6-15)+10);
+    const g=(a,b)=>hash2(((a%per)+per)%per, ((b%per)+per)%per);
+    return g(xi,yi)*(1-u)*(1-v)+g(xi+1,yi)*u*(1-v)+g(xi,yi+1)*(1-u)*v+g(xi+1,yi+1)*u*v;
+  };
+  const fbm=(x,y)=>{ let a=.5,r=0,n=0,per=8;
+    for(let o=0;o<6;o++){ const k=1-Math.abs(2*pn(x*per,y*per,per)-1);
+      r+=a*k*k; n+=a; per*=2; a*=.53; } return r/n; }; // ridged, like their wave layer
+  const H=new Float32Array(S*S);
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++) H[y*S+x]=fbm(x/S,y/S);
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+    const i=(y*S+x)*4;
+    const dx=H[y*S+(x+1)%S]-H[y*S+(x-1+S)%S];
+    const dy=H[((y+1)%S)*S+x]-H[((y-1+S)%S)*S+x];
+    img.data[i]  =Math.max(0,Math.min(255,128-dx*650));
+    img.data[i+1]=Math.max(0,Math.min(255,128-dy*650));
+    img.data[i+2]=255;
+    img.data[i+3]=Math.max(0,Math.min(255,H[y*S+x]*255));
+  }
+  cx.putImageData(img,0,0);
+  const tex=new THREE.CanvasTexture(cv);
+  tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  tex.minFilter=THREE.LinearMipmapLinearFilter; tex.magFilter=THREE.LinearFilter;
+  tex.anisotropy=8; tex.generateMipmaps=true;
+  return tex;
+}
 const waterUni = { uTime:{value:0}, uSun:{value:skyUni.sunDir.value},
-  uIsl:{value:ISL}, uSunCol:{value:new THREE.Color(0xfff3d0)},
-  uSky:{value:new THREE.Color(0x9fc6dd)} };
+  uIsl:{value:ISL}, uSunCol:{value:new THREE.Color(0xffb36b)},
+  uSky:{value:new THREE.Color(0xd9906a)}, uNrm:{value:makeWaterTex()},
+  uEvening:{value:1} };
 const water = new THREE.Mesh(
   new THREE.PlaneGeometry(1400,1400, phone?64:96, phone?64:96).rotateX(-Math.PI/2),
   new THREE.ShaderMaterial({ transparent:true, uniforms:waterUni,
   vertexShader:`uniform float uTime; uniform vec2 uIsl; varying vec3 vW;
    void main(){ vec4 w=modelMatrix*vec4(position,1.);
     float d=length(uIsl-w.xz);
-    // crest phase grows with distance-to-island and time => crests move toward the island
-    w.y += sin(d*.12+uTime*1.1)*.16 + sin(w.x*.05+w.z*.04+uTime*.55)*.07;
+    w.y += .045*(sin(w.x*.9+w.z*.5+uTime*1.5)+sin(w.z*.8-w.x*.35-uTime*1.2))
+         + sin(d*.12+uTime*1.1)*.10;
     vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
-  fragmentShader:`uniform float uTime; uniform vec3 uSun,uSunCol,uSky; uniform vec2 uIsl;
-   varying vec3 vW;
+  fragmentShader:`uniform float uTime,uEvening; uniform vec3 uSun,uSunCol,uSky;
+   uniform vec2 uIsl; uniform sampler2D uNrm; varying vec3 vW;
    float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-   float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+   float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
-   float fbm(vec2 p){ return noise(p)*.55+noise(p*2.13+5.2)*.28+noise(p*4.41+9.7)*.17; }
-   // Boat Rally style: 3 normal layers, derivative-perturbed, distance faded
-   vec3 waterNormal(vec2 p, vec2 flow, float dist){
-     float fade=1.-smoothstep(60.,260.,dist);
-     float e=.35;
-     vec2 q1=(p-flow*.7)*.28, q2=(p-flow*1.05+31.)*.75, q3=(p-flow*1.45+7.)*2.1;
-     float h=fbm(q1)*.9+fbm(q2)*.45+fbm(q3)*.20*fade;
-     float hx=fbm(q1+vec2(e*.28,0.))*.9+fbm(q2+vec2(e*.75,0.))*.45+fbm(q3+vec2(e*2.1,0.))*.20*fade;
-     float hz=fbm(q1+vec2(0.,e*.28))*.9+fbm(q2+vec2(0.,e*.75))*.45+fbm(q3+vec2(0.,e*2.1))*.20*fade;
-     vec3 N=normalize(vec3(-(hx-h)/e*.55,1.,-(hz-h)/e*.55));
-     return N;
-   }
-   vec3 skyEnv(vec3 R){ // env reflection fallback, never black
-     float h=clamp(R.y,0.,1.);
-     vec3 c=mix(uSky*1.15, vec3(.36,.58,.78), smoothstep(0.,.55,h));
-     float s=max(dot(R,uSun),0.);
-     c+=uSunCol*(pow(s,180.)*1.2+pow(s,8.)*.22);
+   float fb(vec2 p){ return vn(p)*.55+vn(p*2.13+5.2)*.28+vn(p*4.41+9.7)*.17; }
+   const mat2 RT=mat2(.8,.6,-.6,.8);
+   vec3 sunC(){ return mix(vec3(1.05,1.10,1.18)*.55, vec3(6.2,3.55,1.75), uEvening); }
+   vec3 skyE(vec3 d){ // their evening sky: warm horizon toward sun, blue zenith
+     float y=max(d.y,0.), m=max(dot(d,uSun),0.);
+     vec2 sa=normalize(uSun.xz);
+     float az=.5+.5*dot(normalize(d.xz+vec2(1e-5)),sa);
+     vec3 zen=mix(vec3(.20,.38,.62),vec3(.060,.150,.40),uEvening);
+     vec3 mid=mix(vec3(.55,.68,.80),mix(vec3(.24,.36,.60),vec3(.50,.52,.60),az),uEvening);
+     vec3 hor=mix(vec3(.80,.85,.88),mix(vec3(.55,.47,.52),vec3(1.02,.66,.40),pow(az,4.)),uEvening);
+     vec3 c=mix(hor,mid,smoothstep(.0,.17,y)); c=mix(c,zen,smoothstep(.08,.72,y));
+     c+=vec3(1.3,.70,.30)*(.16*pow(m,7.)+.34*pow(m,40.))*uEvening
+       +vec3(3.,2.,1.1)*pow(m,700.)*.8*uEvening;
      return max(c,vec3(.05,.10,.13));
    }
    void main(){
     vec2 p=vW.xz;
     float shore=length(uIsl-p);
-    vec2 dir=(uIsl-p)/max(shore,.001);
-    vec2 flow=dir*uTime;
-    float camDist=length(cameraPosition-vW);
-    vec3 N=waterNormal(p,flow,camDist);
-    float bandPh=shore*.30+uTime*1.45;
-    float bandZone=(1.-smoothstep(98.,140.,shore))*smoothstep(60.,84.,shore);
-    N.xz+=dir*cos(bandPh)*.07*bandZone; N=normalize(N);
-    vec3 V=normalize(cameraPosition-vW);
-    float fres=.02+.98*pow(1.-max(dot(N,V),0.),5.);   // Schlick, Boat Rally style
-    float shallow=1.-smoothstep(62.,125.,shore);
-    vec3 deep=vec3(.012,.10,.17), mid=vec3(.02,.30,.42), shal=vec3(.16,.72,.68);
-    vec3 col=mix(deep,mid,shallow*.8); col=mix(col,shal,pow(shallow,2.2));
-    // subsurface glow when looking toward sun through crests
-    float sss=pow(max(dot(V,-uSun),0.),3.)*(.35+.65*fbm(p*.5-flow));
-    col+=vec3(.05,.35,.33)*sss*.55;
-    vec3 R=reflect(-V,N); R.y=abs(R.y);
-    col=mix(col,skyEnv(R),clamp(fres*1.15,.03,.82));
-    vec3 H=normalize(V+uSun);
-    float spec=pow(max(dot(N,H),0.),140.);
-    col+=uSunCol*min(spec*1.6,1.25);                  // capped glitter, no black/white blocks
-    col+=uSunCol*pow(max(dot(N,H),0.),28.)*.16;
-    float band=.5+.5*sin(bandPh);
-    float bandFoam=smoothstep(.88,.995,band)*bandZone*smoothstep(.35,.85,noise((p-flow*1.2)*1.6));
-    float lace=smoothstep(.72,.95,noise((p-flow*1.2)*1.9)) *
-               smoothstep(58.,86.,shore)*(1.-smoothstep(86.,104.,shore));
-    float wash=.5+.5*sin(uTime*1.5+shore*.5);
-    lace+=smoothstep(.86,.99,wash)*smoothstep(74.,88.,shore)*(1.-smoothstep(88.,98.,shore))*.42*(.4+.6*noise((p-flow)*3.1));
-    lace+=bandFoam*.30;
-    // crest foam far out, sparse
-    lace+=smoothstep(.78,.95,fbm(p*.35-flow*.8))*.10*(1.-bandZone);
-    col=mix(col,vec3(.97),clamp(lace,0.,1.)*.85);
-    col=max(col,vec3(.020,.065,.070));
-    float alpha=mix(.97,.84,pow(shallow,2.));
-    gl_FragColor=vec4(col,alpha);
+    float dist=length(cameraPosition-vW);
+    vec3 v=normalize(cameraPosition-vW);
+    // 4 normal-texture layers, their scales/weights, calm patches, distance fade
+    vec2 a=p*.052+uTime*vec2(.010,-.016), b=(RT*p)*.115+uTime*vec2(-.022,-.014);
+    vec2 cq=p.yx*.31+uTime*vec2(.045,.03), dq=(RT*p)*.83+uTime*vec2(-.07,.05);
+    vec4 A=texture2D(uNrm,a), B=texture2D(uNrm,b), D=texture2D(uNrm,cq), E=texture2D(uNrm,dq);
+    float hv=A.a-.5;
+    vec2 g=(A.xy-.5)*.62+(B.xy-.5)*.55+(D.yx-.5)*.42*smoothstep(160.,20.,dist)
+          +(E.xy-.5)*.20*smoothstep(40.,6.,dist);
+    float calm=mix(1.,.55,smoothstep(.40,.62,vn(p*.045+uTime*.02)));
+    g*=calm*.48;
+    vec3 n=normalize(vec3(g.x,1.,g.y));
+    float fa=1./(1.+dist*.012);
+    vec3 nf=normalize(vec3(g.x*fa,1.,g.y*fa));
+    // depth colour: sandy bed through teal water to deep teal (their palette)
+    float dep=clamp((shore-78.)*.045+.15*(fb(p*.5)-.5),0.,4.5);
+    float T_=exp(-dep*1.15);
+    vec3 bed=mix(vec3(.15,.125,.085),vec3(.30,.26,.19),fb(p*3.1+n.xz*1.5*dep))
+            *mix(vec3(1.),vec3(.35,.62,.55),1.-exp(-dep*.9));
+    vec3 deep=mix(vec3(.016,.13,.15),vec3(.014,.11,.12),uEvening);
+    vec3 al=mix(deep,bed,T_);
+    float sh=.85; // shadow floor: never black
+    vec3 hemi=mix(vec3(.34,.42,.50),vec3(.55,.50,.46),uEvening);
+    vec3 c=al*(hemi*2.3+sunC()*.3183*3.4*max(dot(n,uSun),0.)*sh);
+    // fresnel sky reflection, capped .86, env fallback never black
+    float nv=max(dot(nf,v),.02);
+    float F=min(.02+.98*pow(1.-nv,5.),.86);
+    vec3 r=reflect(-v,nf); r.y=abs(r.y)+.01;
+    vec3 R=skyE(r)*mix(.62,1.,uEvening*.4);
+    c=mix(c,R*mix(.60,1.,sh),clamp(F+.16,0.,.88));
+    // GGX sun glitter path, their roughness/cap
+    vec3 h=normalize(v+uSun);
+    float nh=max(dot(nf,h),0.), ar=mix(.11,.22,smoothstep(20.,200.,dist));
+    float a2=ar*ar, dd=nh*nh*(a2-1.)+1.;
+    float Dg=a2/(3.1416*dd*dd);
+    float hf=.02+.98*pow(1.-max(dot(h,v),0.),5.);
+    c+=min(Dg*hf*.16,2.2)*sunC()*sh*mix(.35,1.,uEvening);
+    // subsurface crest glow toward sun
+    float cr=clamp(hv*1.4+.35,0.,1.);
+    float bk=pow(max(dot(-v,normalize(uSun+vec3(0.,.1,0.))),0.),3.);
+    c+=vec3(.05,.42,.34)*cr*(.25+bk)*.55;
+    // foam: broken cells at shore + sparse crest foam, their foam colour
+    float ba=smoothstep(96.,80.,shore)*.8;
+    float crest=smoothstep(.72,.95,fb(p*.35-uTime*.06))*.25;
+    float f=ba+crest;
+    if(f>.02){
+      float t=texture2D(uNrm,p*vec2(.26,.15)+n.xz*.05).a;
+      float t2=texture2D(uNrm,(RT*p)*.47+.4+n.xz*.04).a;
+      float t3=mix(texture2D(uNrm,p*vec2(.95,.55)+.7).a, fb(p*vec2(5.,3.)+n.xz*2.),.62);
+      float lo=fb(p*vec2(.9,.38)+3.);
+      float m=clamp((t*.44+t2*.34+t3*.22-.5)*1.25+.5+(lo-.5)*.55,0.,1.);
+      float th=1.-f*.80;
+      float k=smoothstep(th-.05,th+.30,m);
+      float thick=smoothstep(th+.05,th+.55,m);
+      k*=mix(smoothstep(.42,.62,t3+(f-.5)*.35),1.,thick*.8);
+      float lt=mix(.62,1.05,thick)*(.80+.40*t3);
+      vec3 fc=vec3(.80,.84,.86)*lt*(hemi+sunC()*.3183*.62*sh);
+      c=mix(c,fc,clamp(k,0.,1.)*.9);
+    }
+    c=max(c,vec3(.010,.046,.052));
+    gl_FragColor=vec4(c,.97);
    }`}));
 water.renderOrder=1; scene.add(water);
 
@@ -750,18 +806,20 @@ document.getElementById('sailDown').onclick=()=>targetSpeed=Math.max(0,targetSpe
 let turnTap=0;
 document.getElementById('turnL').onclick=()=>turnTap=.5;
 document.getElementById('turnR').onclick=()=>turnTap=-.5;
-let sunset=false;
+let sunset=true;
 document.getElementById('skyBtn').onclick=e=>{
   sunset=!sunset; e.target.textContent=sunset?'☀️':'🌅';
   if(sunset){
-    skyUni.top.value.set(0x4a5f8a); skyUni.mid.value.set(0xe8a06a); skyUni.bot.value.set(0xffc98a);
-    skyUni.sunCol.value.set(0xffb36b); waterUni.uSunCol.value.set(0xffb36b);
-    waterUni.uSky.value.set(0xd9906a); sun.color.set(0xffc38a); sun.intensity=1.9;
-    hemi.intensity=.65; scene.fog.color.set(0xe0aa7e);
+    skyUni.top.value.set(0x2e4a78); skyUni.mid.value.set(0xc7a184); skyUni.bot.value.set(0xe8b088);
+    skyUni.sunCol.value.set(0xffc98a); waterUni.uSunCol.value.set(0xffb36b);
+    waterUni.uSky.value.set(0xd9906a); waterUni.uEvening.value=1;
+    sun.color.set(0xffb36b); sun.intensity=2.4;
+    hemi.intensity=.85; scene.fog.color.set(0xd9a678);
   }else{
     skyUni.top.value.set(0x5f9fd0); skyUni.mid.value.set(0xcfe4ee); skyUni.bot.value.set(0xe6ead9);
     skyUni.sunCol.value.set(0xfff3d0); waterUni.uSunCol.value.set(0xfff3d0);
-    waterUni.uSky.value.set(0x9fc6dd); sun.color.set(0xfff2d8); sun.intensity=2.2;
+    waterUni.uSky.value.set(0x9fc6dd); waterUni.uEvening.value=0;
+    sun.color.set(0xfff2d8); sun.intensity=2.2;
     hemi.intensity=1.2; scene.fog.color.set(0xc7d9e2);
   }
 };
